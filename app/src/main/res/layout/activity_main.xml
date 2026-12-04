@@ -1,17 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/scrollRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/atlas_bg"
     android:fillViewport="true">
 
     <LinearLayout
+        android:id="@+id/mainContentRoot"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:padding="20dp">
 
-        <!-- Cabeçalho limpo -->
+        <!-- Cabeçalho limpo de assistente -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -30,43 +32,84 @@
                     android:layout_height="wrap_content"
                     android:text="@string/app_name"
                     android:textColor="@color/atlas_text_primary"
-                    android:textSize="26sp"
+                    android:textSize="28sp"
                     android:textStyle="bold" />
 
                 <TextView
-                    android:id="@+id/textSubtitle"
+                    android:id="@+id/textLiveStatus"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
+                    android:text="@string/status_inactive"
                     android:textColor="@color/atlas_text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="13sp" />
             </LinearLayout>
 
             <Button
-                android:id="@+id/buttonToggleSettings"
+                android:id="@+id/buttonOpenSettings"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
                 android:background="@drawable/bg_button_secondary"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:text="@string/button_settings_toggle"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:text="@string/button_settings"
                 android:textAllCaps="false"
-                android:textColor="@color/atlas_text_secondary"
-                android:textSize="12sp" />
+                android:textColor="@color/atlas_text_primary"
+                android:textSize="13sp" />
         </LinearLayout>
 
-        <!-- Área central de voz (Botão circular grande) -->
+        <!-- Onboarding rápido em 1 toque (some assim que o serviço está ativo) -->
+        <LinearLayout
+            android:id="@+id/cardSetupBanner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/setup_banner_title"
+                android:textColor="@color/atlas_text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/setup_banner_desc"
+                android:textColor="@color/atlas_text_secondary"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/buttonQuickActivate"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_button_primary"
+                android:text="@string/setup_banner_button"
+                android:textAllCaps="false"
+                android:textColor="@color/atlas_text_primary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Orbe Central do Atlas (Toque para falar) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
+            android:layout_marginTop="28dp"
             android:gravity="center_horizontal"
             android:orientation="vertical">
 
             <ImageButton
                 android:id="@+id/buttonVoiceCenter"
-                android:layout_width="136dp"
-                android:layout_height="136dp"
+                android:layout_width="148dp"
+                android:layout_height="148dp"
                 android:background="@drawable/bg_mic_circle"
                 android:contentDescription="@string/button_voice_tap_to_speak"
                 android:scaleType="center"
@@ -76,46 +119,66 @@
                 android:id="@+id/textVoicePrompt"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="14dp"
                 android:text="@string/button_voice_tap_to_speak"
                 android:textColor="@color/atlas_text_primary"
                 android:textSize="16sp"
                 android:textStyle="bold" />
 
+            <!-- Balão de resposta do Atlas -->
             <TextView
-                android:id="@+id/textFeedback"
+                android:id="@+id/textAtlasReply"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_card"
                 android:gravity="center"
-                android:minHeight="20dp"
-                android:textColor="@color/atlas_accent"
-                android:textSize="13sp" />
+                android:padding="14dp"
+                android:text="@string/atlas_default_greeting"
+                android:textColor="@color/atlas_text_primary"
+                android:textSize="14sp" />
         </LinearLayout>
 
-        <!-- Botão dedicado para Instalar / Gerenciar a IA Local (Qwen 3B) -->
-        <Button
-            android:id="@+id/buttonInstallAi"
+        <!-- Botão dedicado para Instalar IA / Progresso em segundo plano -->
+        <LinearLayout
+            android:id="@+id/containerInstallAi"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="16dp"
-            android:background="@drawable/bg_button_secondary"
-            android:text="@string/button_install_ai"
-            android:textAllCaps="false"
-            android:textColor="@color/atlas_accent"
-            android:textSize="14sp"
-            android:textStyle="bold" />
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="vertical">
 
-        <ProgressBar
-            android:id="@+id/progressAiDownload"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="match_parent"
-            android:layout_height="6dp"
-            android:layout_marginTop="6dp"
-            android:max="100"
-            android:visibility="gone" />
+            <Button
+                android:id="@+id/buttonInstallAi"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:background="@drawable/bg_button_secondary"
+                android:text="@string/button_install_ai"
+                android:textAllCaps="false"
+                android:textColor="@color/atlas_accent"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
-        <!-- Entrada rápida de texto -->
+            <ProgressBar
+                android:id="@+id/progressAiDownload"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="6dp"
+                android:layout_marginTop="6dp"
+                android:max="100"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/textAiProgress"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center"
+                android:textColor="@color/atlas_text_secondary"
+                android:textSize="12sp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- Entrada rápida por texto -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -130,7 +193,7 @@
                 android:layout_weight="1"
                 android:background="@drawable/bg_input"
                 android:hint="@string/quick_input_hint"
-                android:imeOptions="actionDone"
+                android:imeOptions="actionSend"
                 android:inputType="textCapSentences"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
@@ -144,7 +207,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="46dp"
                 android:background="@drawable/bg_button_secondary"
-                android:minWidth="78dp"
+                android:minWidth="74dp"
                 android:text="@string/save_task_button"
                 android:textAllCaps="false"
                 android:textColor="@color/atlas_text_primary"
@@ -178,159 +241,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
+            android:layout_marginBottom="16dp"
             android:orientation="vertical" />
-
-        <!-- Painel recolhível de Configurações & Contexto -->
-        <LinearLayout
-            android:id="@+id/panelSettings"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:orientation="vertical"
-            android:visibility="gone">
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/section_system_context"
-                android:textColor="@color/atlas_text_primary"
-                android:textSize="15sp"
-                android:textStyle="bold" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/bg_card"
-                android:orientation="vertical"
-                android:padding="14dp">
-
-                <TextView
-                    android:id="@+id/textServiceStatus"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/service_status_stopped"
-                    android:textColor="@color/atlas_text_primary"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/textWifiStatus"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="@string/wifi_status_not_configured"
-                    android:textColor="@color/atlas_text_secondary"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/textModelStatus"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="@string/model_status_none"
-                    android:textColor="@color/atlas_text_secondary"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/textVoiceStatus"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:textColor="@color/atlas_text_secondary"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/textCounts"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:textColor="@color/atlas_text_secondary"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/textUpdaterRepo"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:textColor="@color/atlas_text_secondary"
-                    android:textSize="12sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/buttonToggleService"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_button_secondary"
-                    android:text="@string/button_start_service"
-                    android:textAllCaps="false"
-                    android:textColor="@color/atlas_text_primary"
-                    android:textSize="13sp" />
-
-                <Button
-                    android:id="@+id/buttonSetHomeWifi"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginStart="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_button_secondary"
-                    android:text="@string/button_set_home_wifi"
-                    android:textAllCaps="false"
-                    android:textColor="@color/atlas_text_primary"
-                    android:textSize="13sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/buttonEvaluateNudge"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_button_secondary"
-                    android:text="@string/button_evaluate_nudge"
-                    android:textAllCaps="false"
-                    android:textColor="@color/atlas_text_primary"
-                    android:textSize="13sp" />
-
-                <Button
-                    android:id="@+id/buttonConfigRepo"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginStart="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_button_secondary"
-                    android:text="@string/button_config_repo"
-                    android:textAllCaps="false"
-                    android:textColor="@color/atlas_text_secondary"
-                    android:textSize="13sp" />
-            </LinearLayout>
-
-            <Button
-                android:id="@+id/buttonCheckUpdate"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:layout_marginTop="8dp"
-                android:layout_marginBottom="12dp"
-                android:background="@drawable/bg_button_secondary"
-                android:text="@string/button_check_update"
-                android:textAllCaps="false"
-                android:textColor="@color/atlas_accent"
-                android:textSize="13sp" />
-        </LinearLayout>
 
     </LinearLayout>
 </ScrollView>

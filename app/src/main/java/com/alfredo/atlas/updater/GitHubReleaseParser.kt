@@ -16,6 +16,42 @@ object GitHubReleaseParser {
         "https://release-assets.githubusercontent.com/"
     )
 
+    private val EXPANDED_APK_HREF_REGEX =
+        Regex("""href="(/[^"]+/releases/download/[^"]+\.apk)"""", RegexOption.IGNORE_CASE)
+
+    fun extractTagFromRedirectUrl(locationUrl: String?): String? {
+        if (locationUrl.isNullOrBlank()) return null
+        val marker = "/releases/tag/"
+        val idx = locationUrl.indexOf(marker, ignoreCase = true)
+        if (idx < 0) return null
+        val tag = locationUrl.substring(idx + marker.length)
+            .substringBefore('?')
+            .substringBefore('#')
+            .trim()
+        return tag.takeIf { it.isNotEmpty() }
+    }
+
+    fun parseExpandedAssetsHtml(tagName: String, html: String): GitHubReleaseInfo? {
+        val normalizedVersion = normalizeVersion(tagName)
+        if (normalizedVersion.isEmpty()) return null
+
+        val match = EXPANDED_APK_HREF_REGEX.find(html) ?: return null
+        val relativePath = match.groupValues[1].trim()
+        val downloadUrl = "https://github.com$relativePath"
+        if (!isTrustedDownloadUrl(downloadUrl)) return null
+
+        val assetName = relativePath.substringAfterLast('/')
+        if (!assetName.endsWith(".apk", ignoreCase = true)) return null
+
+        return GitHubReleaseInfo(
+            tagName = tagName.trim(),
+            versionName = normalizedVersion,
+            apkAssetName = assetName,
+            apkDownloadUrl = downloadUrl,
+            releaseNotes = null
+        )
+    }
+
     fun parseLatestRelease(json: String): GitHubReleaseInfo? {
         val tagName = extractTopLevelStringField(json, "tag_name")?.trim().orEmpty()
         if (tagName.isEmpty()) return null

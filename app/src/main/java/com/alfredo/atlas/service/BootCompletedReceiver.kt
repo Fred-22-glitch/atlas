@@ -8,9 +8,13 @@ class BootCompletedReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
-        if (!AtlasServiceState.isAutoStartEnabled(context)) return
+        val appContext = context.applicationContext
         runCatching {
-            AtlasForegroundService.start(context.applicationContext)
+            AtlasReminderScheduler.rescheduleAllFutureTasks(appContext)
+        }
+        if (!AtlasServiceState.isAutoStartEnabled(appContext)) return
+        runCatching {
+            AtlasForegroundService.start(appContext)
         }
     }
 }

@@ -1,91 +1,104 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Atlas</string>
-    <string name="atlas_subtitle_version">Offline • POCO F7 • v%1$s</string>
-    <string name="phase1_counts_format">Pendências ativas: %1$d • Sinais de rotina: %2$d</string>
-    <string name="quick_input_hint">Ou digite uma pendência rápida…</string>
-    <string name="save_task_button">Salvar</string>
-    <string name="task_saved_format">Registrada [%4$s] (%1$s, urgência %2$d): %3$s</string>
+    <string name="atlas_subtitle_version">v%1$s • Offline</string>
+    <string name="status_active_home">● Ativo • Em casa</string>
+    <string name="status_active_away">● Ativo • Fora de casa</string>
+    <string name="status_inactive">○ Em espera • Toque em Ativar</string>
 
-    <!-- Fase 2: Contexto & Serviço Passivo -->
+    <!-- Onboarding 1 toque -->
+    <string name="setup_banner_title">Ativar Atlas em segundo plano</string>
+    <string name="setup_banner_desc">Permite lembrar nos horários marcados e nas melhores brechas da sua rotina sem usar GPS.</string>
+    <string name="setup_banner_button">Ativar agora</string>
+
+    <!-- Captura rápida & Fila -->
+    <string name="quick_input_hint">Ou escreva um comando para o Atlas…</string>
+    <string name="save_task_button">Enviar</string>
+    <string name="atlas_default_greeting">Pronto. Diga o que precisa lembrar ou pergunte o que tem pendente.</string>
+    <string name="section_active_tasks_format">Pendências (%1$d)</string>
+    <string name="empty_tasks_message">Tudo em dia. Toque no microfone acima para falar com o Atlas.</string>
+    <string name="task_action_snooze_short">+30m</string>
+    <string name="task_marked_done">Concluída: %1$s</string>
+    <string name="task_marked_snoozed">Adiada por 30 min: %1$s</string>
+    <string name="task_marked_interrupted">Priorizada para retomar: %1$s</string>
+    <string name="task_deleted">Removida: %1$s</string>
+
+    <!-- Notificações & Serviço -->
     <string name="channel_service_name">Atlas — Serviço Passivo</string>
-    <string name="channel_service_desc">Notificação discreta mantendo a detecção local de contexto ativa.</string>
-    <string name="channel_nudge_name">Atlas — Cutucadas</string>
-    <string name="channel_nudge_desc">Lembretes curtos e contextuais sem horários fixos.</string>
-    <string name="service_notification_home">Em espera • Wi-Fi de casa detectado</string>
-    <string name="service_notification_away">Em espera • Fora do Wi-Fi de casa</string>
+    <string name="channel_service_desc">Notificação discreta mantendo o Atlas pronto em segundo plano.</string>
+    <string name="channel_nudge_name">Atlas — Lembretes</string>
+    <string name="channel_nudge_desc">Cutucadas curtas e lembretes agendados.</string>
+    <string name="service_notification_home">Atlas ativo • Wi-Fi de casa</string>
+    <string name="service_notification_away">Atlas ativo • Fora de casa</string>
     <string name="nudge_action_done">Feito</string>
     <string name="nudge_action_snooze_30m">Adiar 30m</string>
     <string name="nudge_action_interrupted">Interrompido</string>
 
-    <string name="service_status_running">Serviço passivo: Ativo</string>
-    <string name="service_status_stopped">Serviço passivo: Parado</string>
-    <string name="wifi_status_not_configured">Wi-Fi de casa: Não configurado</string>
-    <string name="wifi_status_home">Wi-Fi de casa: Conectado (%1$s)</string>
-    <string name="wifi_status_away">Wi-Fi de casa: Fora (%1$s)</string>
-    <string name="button_start_service">Iniciar serviço</string>
-    <string name="button_stop_service">Parar serviço</string>
-    <string name="button_set_home_wifi">Definir Wi-Fi Casa</string>
-    <string name="button_evaluate_nudge">Testar cutucada</string>
-    <string name="feedback_home_wifi_saved">Assinatura de casa salva: %1$s</string>
-    <string name="feedback_home_wifi_error">Conecte-se a uma rede Wi-Fi para registrar a assinatura de casa.</string>
-    <string name="feedback_notification_permission_needed">Conceda permissão de notificação para receber cutucadas do Atlas.</string>
-    <string name="feedback_evaluation_triggered">Avaliação de cutucada solicitada ao serviço.</string>
-
-    <!-- Fase 3: Voz Offline Sob Demanda -->
+    <!-- Voz -->
     <string name="qs_tile_voice_label">Falar com Atlas</string>
-    <string name="qs_tile_voice_subtitle">Captura offline</string>
+    <string name="qs_tile_voice_subtitle">Captura rápida</string>
     <string name="notification_action_speak">Falar</string>
     <string name="button_voice_tap_to_speak">Toque para falar</string>
     <string name="button_voice_listening">Ouvindo… toque para concluir</string>
     <string name="voice_status_listening">Ouvindo em pt-BR…</string>
     <string name="voice_status_partial">\"%1$s\"</string>
-    <string name="voice_status_format">Voz Atlas: %1$s</string>
+    <string name="voice_status_format">Voz ativa: %1$s</string>
     <string name="feedback_mic_permission_needed">Permissão de microfone necessária para falar com o Atlas.</string>
+    <string name="button_choose_voice">Escolher voz masculina (pt-BR)</string>
+    <string name="button_install_tts_voices">Baixar vozes no Android</string>
+    <string name="voice_picker_title">Vozes pt-BR instaladas</string>
+    <string name="voice_picker_empty">Nenhuma voz pt-BR listada ainda. Aguarde 1 segundo ou baixe pacotes de voz do Google.</string>
+    <string name="voice_selected_feedback">Voz do Atlas atualizada: %1$s</string>
 
-    <!-- Fase 4: Modelo Local Embarcado (Qwen 3B) -->
-    <string name="button_install_ai">Instalar IA (Qwen 3B • ~1,96 GB)</string>
-    <string name="button_ai_installed_format">IA instalada: %1$s (%2$s)</string>
-    <string name="button_cancel_download">Cancelar download da IA</string>
-    <string name="ai_dialog_title">IA Local do Atlas</string>
-    <string name="ai_dialog_download_qwen">Baixar Qwen 3B (Q4_K_M, ~1,96 GB) no aparelho</string>
+    <!-- IA Local (Qwen) -->
+    <string name="button_install_ai">Instalar IA local (Qwen 3B / 1.5B)</string>
+    <string name="button_ai_installed_format">IA local pronta: %1$s (%2$s)</string>
+    <string name="button_cancel_download">Cancelar download</string>
+    <string name="ai_dialog_title">Instalar IA do Atlas</string>
     <string name="ai_dialog_import_gguf">Importar arquivo .gguf já salvo no celular</string>
     <string name="ai_dialog_remove_model">Remover modelo instalado</string>
-    <string name="ai_downloading_format">Baixando Qwen 3B: %1$d%% (%2$s / %3$s)</string>
-    <string name="ai_download_done">Qwen 3B instalado com sucesso (%1$s). Pronto para uso offline.</string>
-    <string name="ai_download_cancelled">Download da IA cancelado.</string>
-    <string name="ai_download_error">Erro ao baixar Qwen 3B: %1$s</string>
-    <string name="ai_removed">Modelo removido. Atlas operando em modo fallback.</string>
-    <string name="model_status_none">IA Local: Não instalada (modo fallback)</string>
-    <string name="model_status_ready">IA Local: %1$s (%2$s) • lazy load</string>
-    <string name="model_status_native_missing">IA Local: Engine nativa indisponível</string>
+    <string name="ai_downloading_format">Baixando %1$s: %2$d%% (%3$s / %4$s) • pode minimizar o app</string>
+    <string name="ai_download_done">IA instalada: %1$s (%2$s). Enriquecimento em segundo plano ativado.</string>
+    <string name="ai_removed">Modelo removido. Atlas operando em modo rápido determinístico.</string>
+    <string name="model_status_none">Modelo: Não instalado (modo determinístico rápido)</string>
+    <string name="model_status_ready">Modelo: %1$s (%2$s) • lazy load em segundo plano</string>
+    <string name="model_status_native_missing">Engine nativa indisponível neste aparelho</string>
     <string name="feedback_importing_model">Importando modelo .gguf…</string>
     <string name="feedback_model_imported">Modelo importado: %1$s (%2$s)</string>
     <string name="feedback_model_import_error">Falha ao importar modelo: %1$s</string>
-    <string name="origin_qwen">Qwen local</string>
-    <string name="origin_fallback">Fallback</string>
 
-    <!-- Fase 5: Interface Minimalista & Updater GitHub -->
-    <string name="button_settings_toggle">Configurações</string>
-    <string name="button_settings_hide">Ocultar config</string>
-    <string name="section_active_tasks_format">Pendências (%1$d)</string>
-    <string name="section_system_context">Contexto &amp; Sistema</string>
-    <string name="empty_tasks_message">Nenhuma pendência ativa. Toque no microfone acima para falar.</string>
-    <string name="task_action_snooze_short">+30m</string>
-    <string name="task_marked_done">Concluída: %1$s</string>
-    <string name="task_marked_snoozed">Adiada por 30 min: %1$s</string>
-    <string name="task_marked_interrupted">Marcada como interrompida: %1$s</string>
-    <string name="task_deleted">Removida: %1$s</string>
+    <!-- Ajustes & Updater -->
+    <string name="button_settings">Ajustes</string>
+    <string name="button_back">← Voltar</string>
+    <string name="settings_title">Ajustes do Atlas</string>
+    <string name="settings_section_context">Contexto &amp; Serviço</string>
+    <string name="settings_section_voice">Voz Masculina (pt-BR)</string>
+    <string name="settings_section_ai">IA Local (Qwen GGUF)</string>
+    <string name="settings_section_updates">Atualizações (GitHub Releases)</string>
+    <string name="service_status_running">Serviço passivo: Ativo</string>
+    <string name="service_status_stopped">Serviço passivo: Parado</string>
+    <string name="wifi_status_not_configured">Wi-Fi de casa: Não configurado</string>
+    <string name="wifi_status_home">Wi-Fi de casa: Conectado (%1$s)</string>
+    <string name="wifi_status_away">Wi-Fi de casa: Fora (%1$s)</string>
+    <string name="phase1_counts_format">Pendências ativas: %1$d • Sinais de rotina: %2$d</string>
+    <string name="button_start_service">Iniciar serviço</string>
+    <string name="button_stop_service">Parar serviço</string>
+    <string name="button_set_home_wifi">Definir Wi-Fi atual como Casa</string>
+    <string name="button_evaluate_nudge">Testar cutucada agora</string>
+    <string name="feedback_home_wifi_saved">Wi-Fi de casa salvo: %1$s</string>
+    <string name="feedback_home_wifi_error">Conecte-se ao Wi-Fi de casa para registrar a assinatura.</string>
+    <string name="feedback_notification_permission_needed">Conceda permissão de notificação para receber lembretes do Atlas.</string>
+    <string name="feedback_evaluation_triggered">Avaliação de cutucada disparada.</string>
 
     <string name="button_check_update">Verificar atualização</string>
-    <string name="button_config_repo">Repo</string>
-    <string name="updater_repo_format">GitHub Releases: %1$s</string>
-    <string name="updater_checking">Verificando releases em %1$s…</string>
-    <string name="updater_up_to_date">Atlas já está atualizado (v%1$s).</string>
+    <string name="button_config_repo">Alterar repo</string>
+    <string name="updater_repo_format">Repositório: %1$s (v%2$s)</string>
+    <string name="updater_checking">Verificando nova versão em %1$s…</string>
+    <string name="updater_up_to_date">Atlas já está na versão mais recente (v%1$s).</string>
     <string name="updater_dialog_title">Atualização disponível (%1$s)</string>
-    <string name="updater_dialog_message">Versão %1$s encontrada (%2$s). Deseja baixar e instalar no aparelho?</string>
+    <string name="updater_dialog_message">Nova versão %1$s (%2$s) pronta para instalar no aparelho.</string>
     <string name="updater_dialog_install">Baixar e instalar</string>
-    <string name="updater_dialog_cancel">Agora não</string>
+    <string name="updater_dialog_cancel">Cancelar</string>
     <string name="updater_downloading">Baixando APK: %1$d%%…</string>
     <string name="updater_permission_needed">Autorize o Atlas a instalar atualizações e toque novamente em Verificar atualização.</string>
     <string name="updater_download_error">Erro ao baixar atualização: %1$s</string>

@@ -39,6 +39,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.SettingsActivity"
+            android:exported="false"
+            android:parentActivityName=".ui.MainActivity" />
+
         <service
             android:name=".voice.AtlasVoiceTileService"
             android:exported="true"
@@ -61,6 +66,10 @@
 
         <receiver
             android:name=".service.NudgeActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".service.ScheduledReminderReceiver"
             android:exported="false" />
 
         <receiver

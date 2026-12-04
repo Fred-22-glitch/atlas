@@ -11,6 +11,13 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import java.util.Locale
 
+data class InstalledVoiceOption(
+    val name: String,
+    val displayLabel: String,
+    val isMaleHint: Boolean,
+    val isOffline: Boolean
+)
+
 sealed class VoiceCaptureState {
     data object Idle : VoiceCaptureState()
     data object Listening : VoiceCaptureState()
@@ -21,11 +28,12 @@ sealed class VoiceCaptureState {
 
 class VoiceIOController(
     context: Context,
-    private val onStateChanged: (VoiceCaptureState) -> Unit
+    private val onStateChanged: (VoiceCaptureState) -> Unit = {}
 ) : TextToSpeech.OnInitListener {
 
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var textToSpeech: TextToSpeech? = null
@@ -35,7 +43,7 @@ class VoiceIOController(
     private var released = false
 
     @Volatile
-    var activeVoiceName: String = "pt-BR padrão"
+    var activeVoiceName: String = "pt-BR (inicializando…)"
         private set
 
     val isListening: Boolean
@@ -55,7 +63,7 @@ class VoiceIOController(
                 langResult != TextToSpeech.LANG_NOT_SUPPORTED
 
             if (ttsReady) {
-                configureMaleVoice(tts)
+                applyPreferredOrMaleVoice(tts)
             }
 
             pendingSpeechText?.let { queued ->
@@ -67,8 +75,87 @@ class VoiceIOController(
         }
     }
 
-    private fun configureMaleVoice(tts: TextToSpeech) {
+    fun listPtBrVoices(): List<InstalledVoiceOption> {
+        val tts = textToSpeech ?: return emptyList()
+        if (!ttsReady) return emptyList()
+        val voices = runCatching { tts.voices.orEmpty().toList() }.getOrDefault(emptyList())
+        return voices
+            .filter { it.locale?.language.equals("pt", ignoreCase = true) }
+            .map { voice ->
+                val candidate = VoiceCandidate(
+                    name = voice.name.orEmpty(),
+                    language = voice.locale?.language.orEmpty(),
+                    country = voice.locale?.country.orEmpty(),
+                    requiresNetwork = voice.isNetworkConnectionRequired,
+                    quality = voice.quality,
+                    features = voice.features.orEmpty()
+                )
+                val male = MaleVoiceSelector.isExplicitlyMale(candidate)
+                val offline = !voice.isNetworkConnectionRequired
+                val tag = buildList {
+                    if (male) add("Masculina")
+                    add(if (offline) "Offline" else "Rede")
+                }.joinToString(" • ")
+                InstalledVoiceOption(
+                    name = voice.name,
+                    displayLabel = "$tag — ${voice.name}",
+                    isMaleHint = male,
+                    isOffline = offline
+                )
+            }
+            .sortedWith(
+                compareByDescending<InstalledVoiceOption> { it.isMaleHint }
+                    .thenByDescending { it.isOffline }
+                    .thenBy { it.name }
+            )
+    }
+
+    fun selectVoiceByName(voiceName: String, speakSample: Boolean = true): Boolean {
+        val tts = textToSpeech ?: return false
+        if (!ttsReady) return false
+        val target = runCatching { tts.voices.orEmpty().firstOrNull { it.name == voiceName } }.getOrNull()
+            ?: return false
+
+        prefs.edit().putString(KEY_PREFERRED_VOICE, target.name).apply()
+        tts.voice = target
+        val candidate = VoiceCandidate(
+            name = target.name.orEmpty(),
+            language = target.locale?.language.orEmpty(),
+            country = target.locale?.country.orEmpty(),
+            requiresNetwork = target.isNetworkConnectionRequired,
+            quality = target.quality,
+            features = target.features.orEmpty()
+        )
+        tts.setPitch(if (MaleVoiceSelector.isExplicitlyMale(candidate)) 0.96f else 0.86f)
+        tts.setSpeechRate(1.02f)
+        activeVoiceName = target.name
+        if (speakSample) {
+            speak("Olá, sou o Atlas. Estou pronto para ajudar.", respectSilentMode = false)
+        }
+        return true
+    }
+
+    private fun applyPreferredOrMaleVoice(tts: TextToSpeech) {
         val availableVoices = runCatching { tts.voices.orEmpty().toList() }.getOrDefault(emptyList())
+        val savedName = prefs.getString(KEY_PREFERRED_VOICE, null)
+        val savedVoice = savedName?.let { name -> availableVoices.firstOrNull { it.name == name } }
+
+        if (savedVoice != null) {
+            val candidate = VoiceCandidate(
+                name = savedVoice.name.orEmpty(),
+                language = savedVoice.locale?.language.orEmpty(),
+                country = savedVoice.locale?.country.orEmpty(),
+                requiresNetwork = savedVoice.isNetworkConnectionRequired,
+                quality = savedVoice.quality,
+                features = savedVoice.features.orEmpty()
+            )
+            tts.voice = savedVoice
+            tts.setPitch(if (MaleVoiceSelector.isExplicitlyMale(candidate)) 0.96f else 0.86f)
+            tts.setSpeechRate(1.02f)
+            activeVoiceName = savedVoice.name
+            return
+        }
+
         val candidates = availableVoices.map { voice ->
             VoiceCandidate(
                 name = voice.name.orEmpty(),
@@ -87,11 +174,10 @@ class VoiceIOController(
 
         if (matchedAndroidVoice != null) {
             tts.voice = matchedAndroidVoice
-            tts.setPitch(0.95f)
+            tts.setPitch(0.96f)
             tts.setSpeechRate(1.02f)
             activeVoiceName = matchedAndroidVoice.name
         } else {
-            // Caso o aparelho ainda não tenha um pacote masculino instalado, reduz o timbre para voz masculina discreta.
             tts.setPitch(0.84f)
             tts.setSpeechRate(1.02f)
             activeVoiceName = "pt-BR (timbre grave)"
@@ -105,9 +191,10 @@ class VoiceIOController(
             return true
         }
 
+        // Interrompe fala anterior e abre o microfone imediatamente (zero bloqueio).
         textToSpeech?.stop()
 
-        val recognizer = createBestRecognizer()
+        val recognizer = speechRecognizer ?: createBestRecognizer()
         if (recognizer == null) {
             onStateChanged(
                 VoiceCaptureState.Error(
@@ -117,7 +204,6 @@ class VoiceIOController(
             return false
         }
 
-        speechRecognizer?.destroy()
         speechRecognizer = recognizer
         recognizer.setRecognitionListener(recognitionListener)
 
@@ -132,6 +218,8 @@ class VoiceIOController(
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
         }
 
         isListeningNow = true
@@ -208,6 +296,9 @@ class VoiceIOController(
 
         override fun onError(error: Int) {
             isListeningNow = false
+            // Recria o recognizer na próxima tentativa caso tenha entrado em estado de erro.
+            speechRecognizer?.destroy()
+            speechRecognizer = null
             if (!released) {
                 onStateChanged(VoiceCaptureState.Error(VoiceResponseFormatter.mapSpeechError(error)))
             }
@@ -242,5 +333,10 @@ class VoiceIOController(
         }
 
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
+    }
+
+    companion object {
+        private const val PREFS_NAME = "atlas_voice_prefs"
+        private const val KEY_PREFERRED_VOICE = "preferred_voice_name"
     }
 }

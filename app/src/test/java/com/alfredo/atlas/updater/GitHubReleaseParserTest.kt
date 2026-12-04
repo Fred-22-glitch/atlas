@@ -89,4 +89,28 @@ class GitHubReleaseParserTest {
         assertFalse(GitHubReleaseParser.isValidRepositorySlug("a/b/c"))
         assertFalse(GitHubReleaseParser.isValidRepositorySlug("invalid repo/atlas"))
     }
+
+    @Test
+    fun extractsTagFromRedirectAndParsesExpandedAssetsHtmlWithoutApi() {
+        val tag = GitHubReleaseParser.extractTagFromRedirectUrl(
+            "https://github.com/Fred-22-glitch/atlas/releases/tag/v1.0.0"
+        )
+        assertEquals("v1.0.0", tag)
+
+        val html = """
+            <ul>
+              <li><a href="/Fred-22-glitch/atlas/releases/download/v1.0.0/checksums.txt">checksums.txt</a></li>
+              <li><a href="/Fred-22-glitch/atlas/releases/download/v1.0.0/atlas-v1.0.0-arm64.apk">atlas-v1.0.0-arm64.apk</a></li>
+            </ul>
+        """.trimIndent()
+
+        val release = GitHubReleaseParser.parseExpandedAssetsHtml("v1.0.0", html)
+        assertNotNull(release)
+        assertEquals("1.0.0", release?.versionName)
+        assertEquals("atlas-v1.0.0-arm64.apk", release?.apkAssetName)
+        assertEquals(
+            "https://github.com/Fred-22-glitch/atlas/releases/download/v1.0.0/atlas-v1.0.0-arm64.apk",
+            release?.apkDownloadUrl
+        )
+    }
 }

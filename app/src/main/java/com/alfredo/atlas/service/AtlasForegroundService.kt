@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.alfredo.atlas.context.HomeNetworkDetector
 import com.alfredo.atlas.context.UserPresenceReceiver
@@ -17,10 +18,19 @@ import com.alfredo.atlas.data.RoutineEventType
 import com.alfredo.atlas.data.RoutineSignal
 import com.alfredo.atlas.data.RoutineSignalRepository
 import com.alfredo.atlas.data.TaskRepository
+import com.alfredo.atlas.llm.HybridTaskInputParser
+import com.alfredo.atlas.llm.LocalPhoneModelRunner
+import com.alfredo.atlas.llm.ModelStorageManager
+import com.alfredo.atlas.llm.ParseOrigin
+import com.alfredo.atlas.llm.QwenModelPreset
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class AtlasForegroundService : Service() {
@@ -31,10 +41,16 @@ class AtlasForegroundService : Service() {
     private lateinit var taskRepository: TaskRepository
     private lateinit var signalRepository: RoutineSignalRepository
     private lateinit var homeNetworkDetector: HomeNetworkDetector
+    private lateinit var modelStorageManager: ModelStorageManager
+    private lateinit var localModelRunner: LocalPhoneModelRunner
+    private lateinit var hybridParser: HybridTaskInputParser
     private lateinit var userPresenceReceiver: UserPresenceReceiver
+    private lateinit var powerManager: PowerManager
     private val decisionEngine = NudgeDecisionEngine()
 
     private var receiverRegistered = false
+    private var periodicEvalJob: Job? = null
+    private var modelDownloadJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -42,6 +58,12 @@ class AtlasForegroundService : Service() {
         taskRepository = TaskRepository(dbHelper)
         signalRepository = RoutineSignalRepository(dbHelper)
         homeNetworkDetector = HomeNetworkDetector(applicationContext)
+        modelStorageManager = ModelStorageManager(applicationContext)
+        localModelRunner = LocalPhoneModelRunner(
+            modelFileProvider = { modelStorageManager.getActiveModelFile() }
+        )
+        hybridParser = HybridTaskInputParser(localRunner = localModelRunner)
+        powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
 
         AtlasNotifications.ensureChannels(applicationContext)
         promoteToForeground(homeNetworkDetector.isOnHomeWifi())
@@ -66,11 +88,18 @@ class AtlasForegroundService : Service() {
                 handleHomeWifiTransition(isHomeWifi)
             }
         }
+
+        // Reprograma alarmes futuros e inicia checagem oportunista periódica leve.
+        serviceScope.launch {
+            AtlasReminderScheduler.rescheduleAllFutureTasks(applicationContext)
+        }
+        startPeriodicOpportunisticEvaluator()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                modelDownloadJob?.cancel()
                 AtlasServiceState.setAutoStartEnabled(applicationContext, false)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -85,6 +114,24 @@ class AtlasForegroundService : Service() {
                 }
             }
 
+            ACTION_ENRICH_TASK -> {
+                val taskId = intent.getLongExtra(EXTRA_TASK_ID, -1L)
+                if (taskId > 0L) {
+                    serviceScope.launch {
+                        enrichTaskWithLocalAi(taskId)
+                    }
+                }
+            }
+
+            ACTION_DOWNLOAD_MODEL -> {
+                val preset = QwenModelPreset.fromId(intent.getStringExtra(EXTRA_PRESET_ID))
+                startBackgroundModelDownload(preset)
+            }
+
+            ACTION_CANCEL_MODEL_DOWNLOAD -> {
+                modelDownloadJob?.cancel()
+            }
+
             else -> {
                 promoteToForeground(homeNetworkDetector.isOnHomeWifi())
             }
@@ -96,14 +143,96 @@ class AtlasForegroundService : Service() {
 
     override fun onDestroy() {
         AtlasServiceState.isRunning = false
+        periodicEvalJob?.cancel()
+        modelDownloadJob?.cancel()
+        AtlasNotifications.cancelDownloadProgressNotification(applicationContext)
         if (receiverRegistered) {
             runCatching { unregisterReceiver(userPresenceReceiver) }
             receiverRegistered = false
         }
         homeNetworkDetector.stopMonitoring()
+        localModelRunner.close()
         serviceScope.cancel()
         dbHelper.close()
         super.onDestroy()
+    }
+
+    private fun startPeriodicOpportunisticEvaluator() {
+        periodicEvalJob?.cancel()
+        periodicEvalJob = serviceScope.launch {
+            while (isActive) {
+                delay(PERIODIC_EVAL_INTERVAL_MS)
+                // Só avalia se o usuário estiver com a tela ativa (não acorda o telefone à toa).
+                if (powerManager.isInteractive) {
+                    evaluateAndMaybeNudge(bypassGlobalCooldown = false)
+                }
+            }
+        }
+    }
+
+    private suspend fun enrichTaskWithLocalAi(taskId: Long) {
+        if (!localModelRunner.isNativeAvailable || !localModelRunner.hasInstalledModel()) return
+        val existing = taskRepository.getById(taskId) ?: return
+        if (!existing.isActive) return
+
+        val result = runCatching {
+            hybridParser.parseDetailed(existing.rawInput)
+        }.getOrNull() ?: return
+
+        if (result.origin != ParseOrigin.LOCAL_QWEN) return
+
+        val refined = result.draft
+        taskRepository.updateEnrichedFields(
+            taskId = taskId,
+            title = refined.title,
+            contextTag = refined.contextTag,
+            urgency = refined.urgency,
+            nudgeText = refined.nudgeText
+        )
+    }
+
+    private fun startBackgroundModelDownload(preset: QwenModelPreset) {
+        if (modelDownloadJob?.isActive == true) return
+        modelDownloadJob = serviceScope.launch {
+            try {
+                localModelRunner.unloadNow()
+                ModelDownloadStateHolder.update(
+                    ModelDownloadUiState.Downloading(preset, 0, 0L, preset.expectedBytes)
+                )
+                AtlasNotifications.postDownloadProgressNotification(
+                    context = applicationContext,
+                    title = "Baixando IA do Atlas",
+                    detail = "${preset.displayName} • 0%",
+                    percent = 0
+                )
+
+                val file = modelStorageManager.downloadPreset(preset) { downloaded, total, percent ->
+                    ModelDownloadStateHolder.update(
+                        ModelDownloadUiState.Downloading(preset, percent, downloaded, total)
+                    )
+                    AtlasNotifications.postDownloadProgressNotification(
+                        context = applicationContext,
+                        title = "Baixando IA do Atlas ($percent%)",
+                        detail = "${modelStorageManager.formatBytes(downloaded)} / ${modelStorageManager.formatBytes(total)}",
+                        percent = percent
+                    )
+                }
+
+                val sizeLabel = modelStorageManager.formatSize(file)
+                ModelDownloadStateHolder.update(
+                    ModelDownloadUiState.Completed(file.name, sizeLabel)
+                )
+            } catch (_: CancellationException) {
+                ModelDownloadStateHolder.update(ModelDownloadUiState.Failed("Download da IA cancelado."))
+            } catch (e: Exception) {
+                ModelDownloadStateHolder.update(
+                    ModelDownloadUiState.Failed(e.message ?: "Erro ao baixar modelo Qwen.")
+                )
+            } finally {
+                AtlasNotifications.cancelDownloadProgressNotification(applicationContext)
+                modelDownloadJob = null
+            }
+        }
     }
 
     private fun promoteToForeground(isHomeWifi: Boolean) {
@@ -232,7 +361,15 @@ class AtlasForegroundService : Service() {
         const val ACTION_START = "com.alfredo.atlas.service.START"
         const val ACTION_STOP = "com.alfredo.atlas.service.STOP"
         const val ACTION_EVALUATE_NOW = "com.alfredo.atlas.service.EVALUATE_NOW"
+        const val ACTION_ENRICH_TASK = "com.alfredo.atlas.service.ENRICH_TASK"
+        const val ACTION_DOWNLOAD_MODEL = "com.alfredo.atlas.service.DOWNLOAD_MODEL"
+        const val ACTION_CANCEL_MODEL_DOWNLOAD = "com.alfredo.atlas.service.CANCEL_MODEL_DOWNLOAD"
+
         const val EXTRA_BYPASS_GLOBAL_COOLDOWN = "extra_bypass_global_cooldown"
+        const val EXTRA_TASK_ID = "extra_task_id"
+        const val EXTRA_PRESET_ID = "extra_preset_id"
+
+        private const val PERIODIC_EVAL_INTERVAL_MS = 20L * 60_000L
 
         fun start(context: Context) {
             val intent = Intent(context, AtlasForegroundService::class.java).apply {
@@ -254,6 +391,30 @@ class AtlasForegroundService : Service() {
                 putExtra(EXTRA_BYPASS_GLOBAL_COOLDOWN, bypassGlobalCooldown)
             }
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun enqueueAiEnrichment(context: Context, taskId: Long) {
+            if (taskId <= 0L) return
+            val intent = Intent(context, AtlasForegroundService::class.java).apply {
+                action = ACTION_ENRICH_TASK
+                putExtra(EXTRA_TASK_ID, taskId)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun startModelDownload(context: Context, preset: QwenModelPreset) {
+            val intent = Intent(context, AtlasForegroundService::class.java).apply {
+                action = ACTION_DOWNLOAD_MODEL
+                putExtra(EXTRA_PRESET_ID, preset.id)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun cancelModelDownload(context: Context) {
+            val intent = Intent(context, AtlasForegroundService::class.java).apply {
+                action = ACTION_CANCEL_MODEL_DOWNLOAD
+            }
+            context.startService(intent)
         }
     }
 }

@@ -9,40 +9,38 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.inputmethod.EditorInfo
-import android.widget.EditText
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.alfredo.atlas.R
 import com.alfredo.atlas.context.HomeNetworkDetector
+import com.alfredo.atlas.core.AtlasCommandAction
+import com.alfredo.atlas.core.AtlasCommandProcessor
 import com.alfredo.atlas.data.AtlasDbHelper
-import com.alfredo.atlas.data.RoutineSignalRepository
 import com.alfredo.atlas.data.Task
 import com.alfredo.atlas.data.TaskRepository
 import com.alfredo.atlas.data.TaskStatus
 import com.alfredo.atlas.databinding.ActivityMainBinding
 import com.alfredo.atlas.databinding.ItemTaskBinding
-import com.alfredo.atlas.llm.HybridTaskInputParser
-import com.alfredo.atlas.llm.LocalPhoneModelRunner
 import com.alfredo.atlas.llm.ModelStorageManager
-import com.alfredo.atlas.llm.ParseOrigin
+import com.alfredo.atlas.llm.QwenModelPreset
 import com.alfredo.atlas.service.AtlasForegroundService
 import com.alfredo.atlas.service.AtlasNotifications
+import com.alfredo.atlas.service.AtlasReminderScheduler
 import com.alfredo.atlas.service.AtlasServiceState
-import com.alfredo.atlas.updater.GitHubAppUpdater
-import com.alfredo.atlas.updater.GitHubReleaseInfo
-import com.alfredo.atlas.updater.UpdateCheckResult
+import com.alfredo.atlas.service.ModelDownloadStateHolder
+import com.alfredo.atlas.service.ModelDownloadUiState
 import com.alfredo.atlas.voice.VoiceCaptureState
 import com.alfredo.atlas.voice.VoiceIOController
-import com.alfredo.atlas.voice.VoiceResponseFormatter
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -54,17 +52,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var dbHelper: AtlasDbHelper
     private lateinit var taskRepository: TaskRepository
-    private lateinit var signalRepository: RoutineSignalRepository
     private lateinit var homeNetworkDetector: HomeNetworkDetector
     private lateinit var modelStorageManager: ModelStorageManager
-    private lateinit var localModelRunner: LocalPhoneModelRunner
-    private lateinit var taskParser: HybridTaskInputParser
     private lateinit var voiceController: VoiceIOController
-    private lateinit var appUpdater: GitHubAppUpdater
+    private val commandProcessor = AtlasCommandProcessor()
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-
-    private var aiDownloadJob: Job? = null
-    private var settingsExpanded = false
 
     private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -80,26 +72,25 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        applySafeInsets()
+
         dbHelper = AtlasDbHelper(applicationContext)
         taskRepository = TaskRepository(dbHelper)
-        signalRepository = RoutineSignalRepository(dbHelper)
         homeNetworkDetector = HomeNetworkDetector(applicationContext)
         modelStorageManager = ModelStorageManager(applicationContext)
-        localModelRunner = LocalPhoneModelRunner(
-            modelFileProvider = { modelStorageManager.getActiveModelFile() }
-        )
-        taskParser = HybridTaskInputParser(localRunner = localModelRunner)
         voiceController = VoiceIOController(applicationContext) { state ->
             handleVoiceState(state)
         }
-        appUpdater = GitHubAppUpdater(applicationContext)
 
         AtlasNotifications.ensureChannels(applicationContext)
 
-        binding.textSubtitle.text = getString(
-            R.string.atlas_subtitle_version,
-            appUpdater.getInstalledVersionName()
-        )
+        binding.buttonOpenSettings.setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+
+        binding.buttonQuickActivate.setOnClickListener {
+            activateAtlasInOneTap()
+        }
 
         binding.buttonVoiceCenter.setOnClickListener {
             if (voiceController.isListening) {
@@ -110,20 +101,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.buttonInstallAi.setOnClickListener {
-            if (aiDownloadJob?.isActive == true) {
-                aiDownloadJob?.cancel()
+            if (ModelDownloadStateHolder.state.value is ModelDownloadUiState.Downloading) {
+                AtlasForegroundService.cancelModelDownload(this)
             } else {
                 showInstallAiDialog()
             }
-        }
-
-        binding.buttonToggleSettings.setOnClickListener {
-            settingsExpanded = !settingsExpanded
-            binding.panelSettings.visibility = if (settingsExpanded) View.VISIBLE else View.GONE
-            binding.buttonToggleSettings.text = getString(
-                if (settingsExpanded) R.string.button_settings_hide else R.string.button_settings_toggle
-            )
-            refreshUi()
         }
 
         binding.buttonSaveTask.setOnClickListener {
@@ -131,7 +113,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.editQuickTask.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_DONE) {
+            if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
                 submitQuickInput()
                 true
             } else {
@@ -139,44 +121,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.buttonToggleService.setOnClickListener {
-            if (AtlasServiceState.isRunning) {
-                AtlasForegroundService.stop(this)
-                binding.root.postDelayed({ refreshUi() }, 250L)
-            } else {
-                ensureNotificationPermissionThen {
-                    AtlasForegroundService.start(this)
-                    binding.root.postDelayed({ refreshUi() }, 250L)
-                }
-            }
-        }
-
-        binding.buttonSetHomeWifi.setOnClickListener {
-            val saved = homeNetworkDetector.saveCurrentWifiAsHome()
-            if (saved != null) {
-                binding.textFeedback.text = getString(R.string.feedback_home_wifi_saved, saved.summary())
-            } else {
-                binding.textFeedback.text = getString(R.string.feedback_home_wifi_error)
-            }
-            refreshUi()
-        }
-
-        binding.buttonEvaluateNudge.setOnClickListener {
-            ensureNotificationPermissionThen {
-                AtlasForegroundService.triggerEvaluation(this, bypassGlobalCooldown = true)
-                binding.textFeedback.text = getString(R.string.feedback_evaluation_triggered)
-                binding.root.postDelayed({ refreshUi() }, 400L)
-            }
-        }
-
-        binding.buttonCheckUpdate.setOnClickListener {
-            checkForGitHubUpdate()
-        }
-
-        binding.buttonConfigRepo.setOnClickListener {
-            showConfigureRepoDialog()
-        }
-
+        observeModelDownloads()
         refreshUi()
         handleVoiceLaunchIntent(intent)
     }
@@ -202,10 +147,9 @@ class MainActivity : AppCompatActivity() {
         when (requestCode) {
             REQ_POST_NOTIFICATIONS -> {
                 if (granted) {
-                    AtlasForegroundService.start(this)
-                    binding.root.postDelayed({ refreshUi() }, 250L)
+                    completeOneTapActivation()
                 } else {
-                    binding.textFeedback.text = getString(R.string.feedback_notification_permission_needed)
+                    binding.textAtlasReply.text = getString(R.string.feedback_notification_permission_needed)
                 }
             }
 
@@ -213,25 +157,112 @@ class MainActivity : AppCompatActivity() {
                 if (granted) {
                     voiceController.startListening()
                 } else {
-                    binding.textFeedback.text = getString(R.string.feedback_mic_permission_needed)
+                    binding.textAtlasReply.text = getString(R.string.feedback_mic_permission_needed)
                 }
             }
         }
     }
 
     override fun onDestroy() {
-        aiDownloadJob?.cancel()
         voiceController.release()
-        localModelRunner.close()
         uiScope.cancel()
         dbHelper.close()
         super.onDestroy()
     }
 
+    private fun applySafeInsets() {
+        val basePad = (20 * resources.displayMetrics.density).toInt()
+        ViewCompat.setOnApplyWindowInsetsListener(binding.mainContentRoot) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(basePad, basePad + bars.top, basePad, basePad + bars.bottom)
+            insets
+        }
+    }
+
+    private fun activateAtlasInOneTap() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    REQ_POST_NOTIFICATIONS
+                )
+                return
+            }
+        }
+        completeOneTapActivation()
+    }
+
+    private fun completeOneTapActivation() {
+        if (!homeNetworkDetector.hasSavedHomeSignature()) {
+            homeNetworkDetector.saveCurrentWifiAsHome()
+        }
+        AtlasForegroundService.start(this)
+        binding.textAtlasReply.text = "Atlas ativado em segundo plano. Pode falar comigo quando precisar."
+        binding.root.postDelayed({ refreshUi() }, 300L)
+    }
+
+    private fun observeModelDownloads() {
+        uiScope.launch {
+            ModelDownloadStateHolder.state.collectLatest { state ->
+                when (state) {
+                    ModelDownloadUiState.Idle -> {
+                        binding.progressAiDownload.visibility = View.GONE
+                        binding.textAiProgress.visibility = View.GONE
+                        refreshAiSection()
+                    }
+
+                    is ModelDownloadUiState.Downloading -> {
+                        binding.containerInstallAi.visibility = View.VISIBLE
+                        binding.progressAiDownload.visibility = View.VISIBLE
+                        binding.textAiProgress.visibility = View.VISIBLE
+                        binding.progressAiDownload.progress = state.percent
+                        binding.buttonInstallAi.text = getString(R.string.button_cancel_download)
+                        binding.buttonInstallAi.setTextColor(
+                            ContextCompat.getColor(this@MainActivity, R.color.atlas_warning)
+                        )
+                        binding.textAiProgress.text = getString(
+                            R.string.ai_downloading_format,
+                            state.preset.displayName.substringBefore(" ("),
+                            state.percent,
+                            modelStorageManager.formatBytes(state.downloadedBytes),
+                            modelStorageManager.formatBytes(state.totalBytes)
+                        )
+                    }
+
+                    is ModelDownloadUiState.Completed -> {
+                        binding.progressAiDownload.visibility = View.GONE
+                        binding.textAiProgress.visibility = View.GONE
+                        binding.textAtlasReply.text = getString(
+                            R.string.ai_download_done,
+                            state.fileName,
+                            state.sizeLabel
+                        )
+                        ModelDownloadStateHolder.resetIfTerminal()
+                        refreshUi()
+                    }
+
+                    is ModelDownloadUiState.Failed -> {
+                        binding.progressAiDownload.visibility = View.GONE
+                        binding.textAiProgress.visibility = View.GONE
+                        binding.textAtlasReply.text = state.message
+                        ModelDownloadStateHolder.resetIfTerminal()
+                        refreshUi()
+                    }
+                }
+            }
+        }
+    }
+
     private fun showInstallAiDialog() {
         val activeModel = modelStorageManager.getActiveModelFile()
         val options = mutableListOf(
-            getString(R.string.ai_dialog_download_qwen),
+            QwenModelPreset.QWEN_3B.displayName,
+            QwenModelPreset.QWEN_1_5B.displayName,
             getString(R.string.ai_dialog_import_gguf)
         )
         if (activeModel != null) {
@@ -242,202 +273,55 @@ class MainActivity : AppCompatActivity() {
             .setTitle(R.string.ai_dialog_title)
             .setItems(options.toTypedArray()) { _, which ->
                 when (which) {
-                    0 -> startQwen3BDownload()
-                    1 -> modelPickerLauncher.launch(arrayOf("*/*"))
-                    2 -> activeModel?.let { removeInstalledModel(it.name) }
+                    0 -> AtlasForegroundService.startModelDownload(this, QwenModelPreset.QWEN_3B)
+                    1 -> AtlasForegroundService.startModelDownload(this, QwenModelPreset.QWEN_1_5B)
+                    2 -> modelPickerLauncher.launch(arrayOf("*/*"))
+                    3 -> activeModel?.let { removeInstalledModel(it.name) }
                 }
             }
             .setNegativeButton(R.string.updater_dialog_cancel, null)
             .show()
-    }
-
-    private fun startQwen3BDownload() {
-        binding.progressAiDownload.visibility = View.VISIBLE
-        binding.progressAiDownload.progress = 0
-        binding.buttonInstallAi.text = getString(R.string.button_cancel_download)
-        binding.textFeedback.text = getString(
-            R.string.ai_downloading_format,
-            0,
-            "0 MB",
-            modelStorageManager.formatBytes(ModelStorageManager.QWEN_3B_EXPECTED_BYTES)
-        )
-
-        aiDownloadJob = uiScope.launch {
-            try {
-                val file = withContext(Dispatchers.IO) {
-                    localModelRunner.unloadNow()
-                    modelStorageManager.downloadQwen3B { downloaded, total, percent ->
-                        runOnUiThread {
-                            binding.progressAiDownload.progress = percent
-                            binding.textFeedback.text = getString(
-                                R.string.ai_downloading_format,
-                                percent,
-                                modelStorageManager.formatBytes(downloaded),
-                                modelStorageManager.formatBytes(total)
-                            )
-                        }
-                    }
-                }
-                binding.textFeedback.text = getString(
-                    R.string.ai_download_done,
-                    modelStorageManager.formatSize(file)
-                )
-            } catch (_: CancellationException) {
-                binding.textFeedback.text = getString(R.string.ai_download_cancelled)
-            } catch (e: Exception) {
-                binding.textFeedback.text = getString(
-                    R.string.ai_download_error,
-                    e.message ?: "verifique sua conexão"
-                )
-            } finally {
-                aiDownloadJob = null
-                binding.progressAiDownload.visibility = View.GONE
-                refreshUi()
-            }
-        }
     }
 
     private fun removeInstalledModel(fileName: String) {
         uiScope.launch {
             withContext(Dispatchers.IO) {
-                localModelRunner.unloadNow()
                 modelStorageManager.deleteModel(fileName)
             }
-            binding.textFeedback.text = getString(R.string.ai_removed)
+            binding.textAtlasReply.text = getString(R.string.ai_removed)
             refreshUi()
         }
     }
 
-    private fun submitQuickInput() {
-        val rawInput = binding.editQuickTask.text?.toString()?.trim().orEmpty()
-        if (rawInput.isNotEmpty()) {
-            saveQuickTask(rawInput, speakConfirmation = false)
-        }
-    }
-
-    private fun checkForGitHubUpdate() {
-        binding.buttonCheckUpdate.isEnabled = false
-        binding.textFeedback.text = getString(R.string.updater_checking, appUpdater.getRepository())
-
-        uiScope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    appUpdater.checkForUpdate()
-                }
-                when (result) {
-                    is UpdateCheckResult.UpToDate -> {
-                        binding.textFeedback.text = getString(R.string.updater_up_to_date, result.currentVersion)
-                    }
-
-                    is UpdateCheckResult.Error -> {
-                        binding.textFeedback.text = result.message
-                    }
-
-                    is UpdateCheckResult.UpdateAvailable -> {
-                        showUpdateAvailableDialog(result.release)
-                    }
-                }
-            } finally {
-                binding.buttonCheckUpdate.isEnabled = true
-            }
-        }
-    }
-
-    private fun showUpdateAvailableDialog(release: GitHubReleaseInfo) {
-        val details = buildString {
-            append(getString(R.string.updater_dialog_message, release.tagName, release.apkAssetName))
-            if (!release.releaseNotes.isNullOrBlank()) {
-                append("\n\n")
-                append(release.releaseNotes.take(300))
-            }
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.updater_dialog_title, release.tagName))
-            .setMessage(details)
-            .setPositiveButton(R.string.updater_dialog_install) { _, _ ->
-                downloadAndInstallRelease(release)
-            }
-            .setNegativeButton(R.string.updater_dialog_cancel, null)
-            .show()
-    }
-
-    private fun downloadAndInstallRelease(release: GitHubReleaseInfo) {
-        if (!appUpdater.canRequestPackageInstalls()) {
-            binding.textFeedback.text = getString(R.string.updater_permission_needed)
-            runCatching { startActivity(appUpdater.createUnknownSourcesSettingsIntent()) }
-            return
-        }
-
-        binding.buttonCheckUpdate.isEnabled = false
-        binding.textFeedback.text = getString(R.string.updater_downloading, 0)
-
-        uiScope.launch {
-            try {
-                val apkFile = withContext(Dispatchers.IO) {
-                    appUpdater.downloadApk(release) { pct ->
-                        runOnUiThread {
-                            binding.textFeedback.text = getString(R.string.updater_downloading, pct)
-                        }
-                    }
-                }
-                startActivity(appUpdater.createInstallIntent(apkFile))
-            } catch (e: Exception) {
-                binding.textFeedback.text = getString(
-                    R.string.updater_download_error,
-                    e.message ?: "erro desconhecido"
-                )
-            } finally {
-                binding.buttonCheckUpdate.isEnabled = true
-            }
-        }
-    }
-
-    private fun showConfigureRepoDialog() {
-        val input = EditText(this).apply {
-            setText(appUpdater.getRepository())
-            setSingleLine(true)
-            setPadding(40, 28, 40, 28)
-        }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.updater_repo_dialog_title)
-            .setView(input)
-            .setPositiveButton(R.string.save_task_button) { _, _ ->
-                val value = input.text?.toString()?.trim().orEmpty()
-                if (appUpdater.setRepository(value)) {
-                    binding.textFeedback.text = getString(R.string.updater_repo_saved, value)
-                    refreshUi()
-                } else {
-                    binding.textFeedback.text = getString(R.string.updater_repo_invalid)
-                }
-            }
-            .setNegativeButton(R.string.updater_dialog_cancel, null)
-            .show()
-    }
-
     private fun importModelUri(uri: Uri) {
         binding.buttonInstallAi.isEnabled = false
-        binding.textFeedback.text = getString(R.string.feedback_importing_model)
+        binding.textAtlasReply.text = getString(R.string.feedback_importing_model)
         uiScope.launch {
             try {
                 val importedFile = withContext(Dispatchers.IO) {
-                    localModelRunner.unloadNow()
                     modelStorageManager.importModelFromUri(uri)
                 }
-                binding.textFeedback.text = getString(
+                binding.textAtlasReply.text = getString(
                     R.string.feedback_model_imported,
                     importedFile.name,
                     modelStorageManager.formatSize(importedFile)
                 )
                 refreshUi()
             } catch (e: Exception) {
-                binding.textFeedback.text = getString(
+                binding.textAtlasReply.text = getString(
                     R.string.feedback_model_import_error,
                     e.message ?: "erro desconhecido"
                 )
             } finally {
                 binding.buttonInstallAi.isEnabled = true
             }
+        }
+    }
+
+    private fun submitQuickInput() {
+        val rawInput = binding.editQuickTask.text?.toString()?.trim().orEmpty()
+        if (rawInput.isNotEmpty()) {
+            handleUserCommand(rawInput, speakReply = false)
         }
     }
 
@@ -474,22 +358,22 @@ class MainActivity : AppCompatActivity() {
 
             VoiceCaptureState.Listening -> {
                 setMicVisualState(listening = true)
-                binding.textFeedback.text = getString(R.string.voice_status_listening)
+                binding.textAtlasReply.text = getString(R.string.voice_status_listening)
             }
 
             is VoiceCaptureState.Partial -> {
                 setMicVisualState(listening = true)
-                binding.textFeedback.text = getString(R.string.voice_status_partial, state.text)
+                binding.textAtlasReply.text = getString(R.string.voice_status_partial, state.text)
             }
 
             is VoiceCaptureState.Result -> {
                 setMicVisualState(listening = false)
-                saveQuickTask(state.text, speakConfirmation = true)
+                handleUserCommand(state.text, speakReply = true)
             }
 
             is VoiceCaptureState.Error -> {
                 setMicVisualState(listening = false)
-                binding.textFeedback.text = state.message
+                binding.textAtlasReply.text = state.message
             }
         }
     }
@@ -498,61 +382,74 @@ class MainActivity : AppCompatActivity() {
         binding.buttonVoiceCenter.setBackgroundResource(
             if (listening) R.drawable.bg_mic_circle_listening else R.drawable.bg_mic_circle
         )
+        val scale = if (listening) 1.07f else 1.0f
+        binding.buttonVoiceCenter.animate()
+            .scaleX(scale)
+            .scaleY(scale)
+            .setDuration(180L)
+            .start()
+
         binding.textVoicePrompt.text = getString(
             if (listening) R.string.button_voice_listening else R.string.button_voice_tap_to_speak
         )
     }
 
-    private fun ensureNotificationPermissionThen(action: () -> Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                ActivityCompat.requestPermissions(
-                    this,
-                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                    REQ_POST_NOTIFICATIONS
-                )
-                return
-            }
-        }
-        action()
-    }
-
-    private fun saveQuickTask(rawInput: String, speakConfirmation: Boolean) {
+    private fun handleUserCommand(rawInput: String, speakReply: Boolean) {
         binding.buttonSaveTask.isEnabled = false
         uiScope.launch {
             try {
-                val (result, savedTask) = withContext(Dispatchers.IO) {
-                    val parsedResult = taskParser.parseDetailed(rawInput)
-                    val task = parsedResult.draft.toTask(System.currentTimeMillis())
-                    val id = taskRepository.insert(task)
-                    parsedResult to task.copy(id = id)
-                }
-                binding.editQuickTask.text?.clear()
-                val confirmation = VoiceResponseFormatter.formatConfirmation(result.draft, savedTask)
-                val originLabel = getString(
-                    if (result.origin == ParseOrigin.LOCAL_QWEN) {
-                        R.string.origin_qwen
-                    } else {
-                        R.string.origin_fallback
+                val reply = withContext(Dispatchers.IO) {
+                    val now = System.currentTimeMillis()
+                    val activeTasks = taskRepository.getActiveTasks()
+                    when (val action = commandProcessor.process(rawInput, activeTasks, now)) {
+                        is AtlasCommandAction.SpeakOnly -> action.spokenResponse
+
+                        is AtlasCommandAction.CompleteTask -> {
+                            AtlasReminderScheduler.cancel(applicationContext, action.task.id)
+                            taskRepository.updateStatus(action.task.id, TaskStatus.DONE, null)
+                            action.spokenResponse
+                        }
+
+                        is AtlasCommandAction.SnoozeTask -> {
+                            taskRepository.updateStatus(
+                                action.task.id,
+                                TaskStatus.SNOOZED,
+                                action.snoozedUntilMillis
+                            )
+                            AtlasReminderScheduler.schedule(
+                                applicationContext,
+                                action.task.id,
+                                action.snoozedUntilMillis
+                            )
+                            action.spokenResponse
+                        }
+
+                        is AtlasCommandAction.InterruptTask -> {
+                            AtlasReminderScheduler.cancel(applicationContext, action.task.id)
+                            taskRepository.updateStatus(action.task.id, TaskStatus.INTERRUPTED, null)
+                            action.spokenResponse
+                        }
+
+                        is AtlasCommandAction.CreateTask -> {
+                            val newId = taskRepository.insert(action.taskToInsert)
+                            action.scheduleAlarmAtMillis?.let { alarmAt ->
+                                AtlasReminderScheduler.schedule(applicationContext, newId, alarmAt)
+                            }
+                            // Enriquecimento com Qwen local em segundo plano (sem atrasar escuta nem UI!)
+                            if (action.shouldEnrichWithAi && modelStorageManager.getActiveModelFile() != null) {
+                                runCatching {
+                                    AtlasForegroundService.enqueueAiEnrichment(applicationContext, newId)
+                                }
+                            }
+                            action.spokenResponse
+                        }
                     }
-                )
-                binding.textFeedback.text = if (speakConfirmation) {
-                    "$confirmation [$originLabel]"
-                } else {
-                    getString(
-                        R.string.task_saved_format,
-                        savedTask.contextTag.dbValue,
-                        savedTask.urgency,
-                        savedTask.title,
-                        originLabel
-                    )
                 }
-                if (speakConfirmation) {
-                    voiceController.speak(confirmation)
+
+                binding.editQuickTask.text?.clear()
+                binding.textAtlasReply.text = reply
+                if (speakReply) {
+                    voiceController.speak(reply)
                 }
                 refreshUi()
             } finally {
@@ -596,20 +493,11 @@ class MainActivity : AppCompatActivity() {
                 updateTaskAction(task, TaskStatus.DONE, null, getString(R.string.task_marked_done, task.title))
             }
             itemBinding.buttonTaskSnooze.setOnClickListener {
-                updateTaskAction(
-                    task,
-                    TaskStatus.SNOOZED,
-                    System.currentTimeMillis() + SNOOZE_30M_MS,
-                    getString(R.string.task_marked_snoozed, task.title)
-                )
+                val target = System.currentTimeMillis() + SNOOZE_30M_MS
+                updateTaskAction(task, TaskStatus.SNOOZED, target, getString(R.string.task_marked_snoozed, task.title))
             }
             itemBinding.buttonTaskInterrupt.setOnClickListener {
-                updateTaskAction(
-                    task,
-                    TaskStatus.INTERRUPTED,
-                    null,
-                    getString(R.string.task_marked_interrupted, task.title)
-                )
+                updateTaskAction(task, TaskStatus.INTERRUPTED, null, getString(R.string.task_marked_interrupted, task.title))
             }
             itemBinding.buttonTaskDelete.setOnClickListener {
                 deleteTask(task)
@@ -631,7 +519,9 @@ class MainActivity : AppCompatActivity() {
             val hhmm = Instant.ofEpochMilli(snoozedUntil)
                 .atZone(ZoneId.systemDefault())
                 .format(timeFormatter)
-            parts.add("lembrar a partir de $hhmm")
+            parts.add("alarme às $hhmm")
+        } else {
+            parts.add("janela inteligente")
         }
         return parts.joinToString(" • ")
     }
@@ -645,8 +535,13 @@ class MainActivity : AppCompatActivity() {
         uiScope.launch {
             withContext(Dispatchers.IO) {
                 taskRepository.updateStatus(task.id, newStatus, snoozedUntil)
+                if (newStatus == TaskStatus.SNOOZED && snoozedUntil != null) {
+                    AtlasReminderScheduler.schedule(applicationContext, task.id, snoozedUntil)
+                } else {
+                    AtlasReminderScheduler.cancel(applicationContext, task.id)
+                }
             }
-            binding.textFeedback.text = feedbackText
+            binding.textAtlasReply.text = feedbackText
             refreshUi()
         }
     }
@@ -654,73 +549,54 @@ class MainActivity : AppCompatActivity() {
     private fun deleteTask(task: Task) {
         uiScope.launch {
             withContext(Dispatchers.IO) {
+                AtlasReminderScheduler.cancel(applicationContext, task.id)
                 taskRepository.delete(task.id)
             }
-            binding.textFeedback.text = getString(R.string.task_deleted, task.title)
+            binding.textAtlasReply.text = getString(R.string.task_deleted, task.title)
             refreshUi()
+        }
+    }
+
+    private fun refreshAiSection() {
+        if (ModelDownloadStateHolder.state.value is ModelDownloadUiState.Downloading) return
+        val activeModel = modelStorageManager.getActiveModelFile()
+        if (activeModel != null) {
+            binding.buttonInstallAi.text = getString(
+                R.string.button_ai_installed_format,
+                activeModel.name,
+                modelStorageManager.formatSize(activeModel)
+            )
+            binding.buttonInstallAi.setTextColor(ContextCompat.getColor(this, R.color.atlas_success))
+        } else {
+            binding.buttonInstallAi.text = getString(R.string.button_install_ai)
+            binding.buttonInstallAi.setTextColor(ContextCompat.getColor(this, R.color.atlas_accent))
         }
     }
 
     private fun refreshUi() {
         val running = AtlasServiceState.isRunning
-        binding.textServiceStatus.text = getString(
-            if (running) R.string.service_status_running else R.string.service_status_stopped
-        )
-        binding.buttonToggleService.text = getString(
-            if (running) R.string.button_stop_service else R.string.button_start_service
-        )
+        val isHome = homeNetworkDetector.isOnHomeWifi()
 
-        val savedFingerprint = homeNetworkDetector.getSavedHomeFingerprint()
-        binding.textWifiStatus.text = when {
-            savedFingerprint == null -> getString(R.string.wifi_status_not_configured)
-            homeNetworkDetector.isOnHomeWifi() ->
-                getString(R.string.wifi_status_home, savedFingerprint.summary())
-            else ->
-                getString(R.string.wifi_status_away, savedFingerprint.summary())
+        binding.textLiveStatus.text = when {
+            running && isHome -> getString(R.string.status_active_home)
+            running -> getString(R.string.status_active_away)
+            else -> getString(R.string.status_inactive)
         }
-
-        val activeModel = modelStorageManager.getActiveModelFile()
-        if (aiDownloadJob?.isActive != true) {
-            binding.buttonInstallAi.text = if (activeModel != null) {
-                getString(
-                    R.string.button_ai_installed_format,
-                    activeModel.name,
-                    modelStorageManager.formatSize(activeModel)
-                )
-            } else {
-                getString(R.string.button_install_ai)
-            }
-            binding.buttonInstallAi.setTextColor(
-                ContextCompat.getColor(
-                    this,
-                    if (activeModel != null) R.color.atlas_success else R.color.atlas_accent
-                )
+        binding.textLiveStatus.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (running) R.color.atlas_success else R.color.atlas_text_secondary
             )
-        }
+        )
 
-        binding.textModelStatus.text = when {
-            !localModelRunner.isNativeAvailable -> getString(R.string.model_status_native_missing)
-            activeModel == null -> getString(R.string.model_status_none)
-            else -> getString(
-                R.string.model_status_ready,
-                activeModel.name,
-                modelStorageManager.formatSize(activeModel)
-            )
-        }
-
-        binding.textVoiceStatus.text = getString(R.string.voice_status_format, voiceController.activeVoiceName)
-        binding.textUpdaterRepo.text = getString(R.string.updater_repo_format, appUpdater.getRepository())
+        binding.cardSetupBanner.visibility = if (running) View.GONE else View.VISIBLE
+        refreshAiSection()
 
         uiScope.launch {
-            val (activeTasks, totalSignals) = withContext(Dispatchers.IO) {
-                taskRepository.getActiveTasks() to signalRepository.countAll()
+            val activeTasks = withContext(Dispatchers.IO) {
+                taskRepository.getActiveTasks()
             }
             renderTaskList(activeTasks)
-            binding.textCounts.text = getString(
-                R.string.phase1_counts_format,
-                activeTasks.size,
-                totalSignals
-            )
         }
     }
 

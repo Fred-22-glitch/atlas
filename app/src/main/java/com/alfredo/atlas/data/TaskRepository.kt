@@ -111,6 +111,47 @@ class TaskRepository(private val dbHelper: AtlasDbHelper) {
         )
     }
 
+    fun updateEnrichedFields(
+        taskId: Long,
+        title: String,
+        contextTag: ContextTag,
+        urgency: Int,
+        nudgeText: String?
+    ): Int {
+        val values = ContentValues().apply {
+            put(TasksTable.COL_TITLE, Task.sanitizeTitle(title))
+            put(TasksTable.COL_CONTEXT_TAG, contextTag.dbValue)
+            put(TasksTable.COL_URGENCY, Task.clampUrgency(urgency))
+            if (!nudgeText.isNullOrBlank()) {
+                put(TasksTable.COL_NUDGE_TEXT, nudgeText)
+            }
+        }
+        return dbHelper.writableDatabase.update(
+            TasksTable.TABLE_NAME,
+            values,
+            "${TasksTable.COL_ID} = ? AND ${TasksTable.COL_STATUS} != ?",
+            arrayOf(taskId.toString(), TaskStatus.DONE.dbValue)
+        )
+    }
+
+    fun getFutureScheduledTasks(nowMillis: Long): List<Task> {
+        val result = mutableListOf<Task>()
+        dbHelper.readableDatabase.query(
+            TasksTable.TABLE_NAME,
+            null,
+            "${TasksTable.COL_STATUS} != ? AND ${TasksTable.COL_SNOOZED_UNTIL} IS NOT NULL AND ${TasksTable.COL_SNOOZED_UNTIL} > ?",
+            arrayOf(TaskStatus.DONE.dbValue, nowMillis.toString()),
+            null,
+            null,
+            "${TasksTable.COL_SNOOZED_UNTIL} ASC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(cursor.toTask())
+            }
+        }
+        return result
+    }
+
     fun markNudged(taskId: Long, nudgedAt: Long): Int {
         val db = dbHelper.writableDatabase
         db.execSQL(

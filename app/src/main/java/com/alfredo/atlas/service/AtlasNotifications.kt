@@ -20,6 +20,7 @@ object AtlasNotifications {
     const val CHANNEL_NUDGES = "atlas_nudges"
 
     const val NOTIFICATION_ID_FOREGROUND = 1001
+    const val NOTIFICATION_ID_MODEL_DOWNLOAD = 1002
     const val NOTIFICATION_ID_NUDGE = 2001
 
     fun ensureChannels(context: Context) {
@@ -153,6 +154,42 @@ object AtlasNotifications {
 
     fun cancelNudgeNotification(context: Context) {
         NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_NUDGE)
+    }
+
+    fun postDownloadProgressNotification(
+        context: Context,
+        title: String,
+        detail: String,
+        percent: Int
+    ) {
+        if (!canPostNotifications(context)) return
+
+        val cancelIntent = Intent(context, AtlasForegroundService::class.java).apply {
+            action = AtlasForegroundService.ACTION_CANCEL_MODEL_DOWNLOAD
+        }
+        val cancelPendingIntent = PendingIntent.getService(
+            context,
+            105,
+            cancelIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_PASSIVE_SERVICE)
+            .setSmallIcon(R.drawable.ic_atlas_notification)
+            .setContentTitle(title)
+            .setContentText(detail)
+            .setProgress(100, percent.coerceIn(0, 100), false)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .addAction(0, context.getString(R.string.updater_dialog_cancel), cancelPendingIntent)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_MODEL_DOWNLOAD, notification)
+    }
+
+    fun cancelDownloadProgressNotification(context: Context) {
+        NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_MODEL_DOWNLOAD)
     }
 
     fun canPostNotifications(context: Context): Boolean {

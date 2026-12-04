@@ -11,6 +11,37 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 
+enum class QwenModelPreset(
+    val id: String,
+    val displayName: String,
+    val fileName: String,
+    val downloadUrl: String,
+    val expectedBytes: Long,
+    val minFreeSpaceBytes: Long
+) {
+    QWEN_3B(
+        id = "qwen_3b",
+        displayName = "Qwen 2.5 3B (Recomendado • ~1,96 GB)",
+        fileName = "qwen2.5-3b-instruct-q4_k_m.gguf",
+        downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
+        expectedBytes = 2_104_932_768L,
+        minFreeSpaceBytes = 2_350_000_000L
+    ),
+    QWEN_1_5B(
+        id = "qwen_1_5b",
+        displayName = "Qwen 2.5 1.5B (Mais leve • ~1,04 GB)",
+        fileName = "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        expectedBytes = 1_117_320_736L,
+        minFreeSpaceBytes = 1_350_000_000L
+    );
+
+    companion object {
+        fun fromId(id: String?): QwenModelPreset =
+            entries.firstOrNull { it.id == id } ?: QWEN_3B
+    }
+}
+
 class ModelStorageManager(context: Context) {
 
     private val appContext = context.applicationContext
@@ -44,26 +75,29 @@ class ModelStorageManager(context: Context) {
     }
 
     @Throws(IOException::class)
-    suspend fun downloadQwen3B(
+    suspend fun downloadPreset(
+        preset: QwenModelPreset,
         onProgress: ((downloadedBytes: Long, totalBytes: Long, percent: Int) -> Unit)? = null
     ): File {
         val modelsDir = getModelsDir()
-        if (modelsDir.usableSpace < MIN_FREE_SPACE_BYTES) {
-            throw IOException("Espaço livre insuficiente no aparelho (necessário ao menos 2,3 GB).")
+        if (modelsDir.usableSpace < preset.minFreeSpaceBytes) {
+            throw IOException(
+                "Espaço livre insuficiente no aparelho (necessário ao menos ${formatBytes(preset.minFreeSpaceBytes)})."
+            )
         }
 
-        val tempFile = File(modelsDir, "$QWEN_3B_FILE_NAME.part")
-        val finalFile = File(modelsDir, QWEN_3B_FILE_NAME)
+        val tempFile = File(modelsDir, "${preset.fileName}.part")
+        val finalFile = File(modelsDir, preset.fileName)
         if (tempFile.exists()) tempFile.delete()
 
-        val connection = openConnectionFollowingRedirects(QWEN_3B_DOWNLOAD_URL)
+        val connection = openConnectionFollowingRedirects(preset.downloadUrl)
         try {
             val code = connection.responseCode
             if (code != HttpURLConnection.HTTP_OK) {
-                throw IOException("Falha ao baixar Qwen 3B (HTTP $code).")
+                throw IOException("Falha ao baixar ${preset.displayName} (HTTP $code).")
             }
 
-            val totalBytes = connection.contentLengthLong.takeIf { it > 0L } ?: QWEN_3B_EXPECTED_BYTES
+            val totalBytes = connection.contentLengthLong.takeIf { it > 0L } ?: preset.expectedBytes
             var downloaded = 0L
             var lastReportedPct = -1
 
@@ -87,7 +121,7 @@ class ModelStorageManager(context: Context) {
 
             if (tempFile.length() < 100L * 1024L * 1024L) {
                 tempFile.delete()
-                throw IOException("Download incompleto do modelo Qwen 3B.")
+                throw IOException("Download incompleto do modelo.")
             }
 
             if (finalFile.exists()) finalFile.delete()
@@ -176,7 +210,7 @@ class ModelStorageManager(context: Context) {
                 instanceFollowRedirects = false
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
-                setRequestProperty("User-Agent", "Atlas-Android/0.2.0")
+                setRequestProperty("User-Agent", "Atlas-Android/1.0.0")
             }
             val code = conn.responseCode
             if (code == HttpURLConnection.HTTP_MOVED_PERM ||
@@ -214,11 +248,6 @@ class ModelStorageManager(context: Context) {
 
     companion object {
         const val MODELS_DIR_NAME = "models"
-        const val QWEN_3B_FILE_NAME = "qwen2.5-3b-instruct-q4_k_m.gguf"
-        const val QWEN_3B_DOWNLOAD_URL =
-            "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf"
-        const val QWEN_3B_EXPECTED_BYTES = 2_104_932_768L
-        private const val MIN_FREE_SPACE_BYTES = 2_350_000_000L
         private const val MAX_REDIRECTS = 6
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 60_000

@@ -37,6 +37,7 @@ class NudgeActionReceiver : BroadcastReceiver() {
                 when (action) {
                     ACTION_TASK_DONE -> {
                         AtlasServiceState.consumePendingNudge(appContext, taskId)
+                        AtlasReminderScheduler.cancel(appContext, taskId)
                         taskRepo.updateStatus(taskId, TaskStatus.DONE, null)
                         signalRepo.record(
                             RoutineSignal(
@@ -53,7 +54,9 @@ class NudgeActionReceiver : BroadcastReceiver() {
 
                     ACTION_TASK_SNOOZE_30M -> {
                         AtlasServiceState.consumePendingNudge(appContext, taskId)
-                        taskRepo.updateStatus(taskId, TaskStatus.SNOOZED, now + SNOOZE_30M_MS)
+                        val snoozeTarget = now + SNOOZE_30M_MS
+                        taskRepo.updateStatus(taskId, TaskStatus.SNOOZED, snoozeTarget)
+                        AtlasReminderScheduler.schedule(appContext, taskId, snoozeTarget)
                         signalRepo.record(
                             RoutineSignal(
                                 timestamp = now,

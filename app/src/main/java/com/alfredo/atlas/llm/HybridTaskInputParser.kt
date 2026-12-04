@@ -84,7 +84,8 @@ class HybridTaskInputParser(
     }
 
     companion object {
-        const val DEFAULT_TRIAGE_TIMEOUT_MS = 15_000L
-        const val DEFAULT_NUDGE_TIMEOUT_MS = 8_000L
+        // Até 3 minutos no máximo para enriquecimento em segundo plano (sem travar escuta ou UI).
+        const val DEFAULT_TRIAGE_TIMEOUT_MS = 120_000L
+        const val DEFAULT_NUDGE_TIMEOUT_MS = 60_000L
     }
 }
