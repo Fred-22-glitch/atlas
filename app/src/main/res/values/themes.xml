@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Atlas" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/atlas_accent</item>
+        <item name="colorPrimaryDark">@color/atlas_bg</item>
+        <item name="colorAccent">@color/atlas_accent</item>
+        <item name="android:windowBackground">@color/atlas_bg</item>
+        <item name="android:statusBarColor">@color/atlas_bg</item>
+        <item name="android:navigationBarColor">@color/atlas_bg</item>
+    </style>
+</resources>

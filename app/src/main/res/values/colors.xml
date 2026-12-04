@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="atlas_bg">#FF0D1016</color>
+    <color name="atlas_surface">#FF161B24</color>
+    <color name="atlas_surface_elevated">#FF1F2633</color>
+    <color name="atlas_border">#FF293244</color>
+    <color name="atlas_accent">#FF4F8FD6</color>
+    <color name="atlas_warning">#FFE59A3C</color>
+    <color name="atlas_success">#FF48B581</color>
+    <color name="atlas_danger">#FFD96B6B</color>
+    <color name="atlas_text_primary">#FFF1F5F9</color>
+    <color name="atlas_text_secondary">#FF94A3B8</color>
+</resources>
