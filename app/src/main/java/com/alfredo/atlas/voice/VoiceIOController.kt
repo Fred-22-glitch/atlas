@@ -5,10 +5,18 @@ import android.content.Intent
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import com.alfredo.atlas.diagnostics.AtlasLogger
+import com.alfredo.atlas.diagnostics.LogCategory
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 
 data class InstalledVoiceOption(
@@ -34,17 +42,30 @@ class VoiceIOController(
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var textToSpeech: TextToSpeech? = null
     private var ttsReady = false
-    private var pendingSpeechText: String? = null
+    private var pendingSpeech: Pair<String, Boolean>? = null
     private var isListeningNow = false
     private var released = false
+    private var listenStartedAt = 0L
+    private var autoListenUtteranceId: String? = null
+
+    private val _rmsLevel = MutableStateFlow(0f)
+    val rmsLevel: StateFlow<Float> = _rmsLevel.asStateFlow()
+
+    private val _isSpeaking = MutableStateFlow(false)
+    val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
     @Volatile
     var activeVoiceName: String = "pt-BR (inicializando…)"
         private set
+
+    var autoFollowUpEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_FOLLOW_UP, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_FOLLOW_UP, value).apply()
 
     val isListening: Boolean
         get() = isListeningNow
@@ -64,15 +85,54 @@ class VoiceIOController(
 
             if (ttsReady) {
                 applyPreferredOrMaleVoice(tts)
+                attachUtteranceListener(tts)
+                AtlasLogger.info(LogCategory.VOICE, "TTS pronto. Voz selecionada: $activeVoiceName")
+            } else {
+                AtlasLogger.warn(LogCategory.VOICE, "Idioma pt-BR ausente no motor TTS.")
             }
 
-            pendingSpeechText?.let { queued ->
-                pendingSpeechText = null
-                speak(queued)
+            pendingSpeech?.let { (queued, autoListen) ->
+                pendingSpeech = null
+                speak(queued, autoListenAfter = autoListen)
             }
         } else {
             ttsReady = false
+            AtlasLogger.error(LogCategory.VOICE, "Falha ao inicializar TextToSpeech (status=$status).")
         }
+    }
+
+    private fun attachUtteranceListener(tts: TextToSpeech) {
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {
+                _isSpeaking.value = true
+            }
+
+            override fun onDone(utteranceId: String?) {
+                _isSpeaking.value = false
+                if (!released && utteranceId != null && utteranceId == autoListenUtteranceId) {
+                    autoListenUtteranceId = null
+                    if (autoFollowUpEnabled) {
+                        mainHandler.postDelayed({
+                            if (!released && !isListeningNow) {
+                                AtlasLogger.info(LogCategory.VOICE, "Reabrindo microfone automaticamente pós-pergunta.")
+                                startListening()
+                            }
+                        }, 280L)
+                    }
+                }
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                _isSpeaking.value = false
+                autoListenUtteranceId = null
+            }
+
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                _isSpeaking.value = false
+                autoListenUtteranceId = null
+            }
+        })
     }
 
     fun listPtBrVoices(): List<InstalledVoiceOption> {
@@ -127,10 +187,11 @@ class VoiceIOController(
             features = target.features.orEmpty()
         )
         tts.setPitch(if (MaleVoiceSelector.isExplicitlyMale(candidate)) 0.96f else 0.86f)
-        tts.setSpeechRate(1.02f)
+        tts.setSpeechRate(1.03f)
         activeVoiceName = target.name
+        AtlasLogger.info(LogCategory.VOICE, "Voz alterada manualmente para: $activeVoiceName")
         if (speakSample) {
-            speak("Olá, sou o Atlas. Estou pronto para ajudar.", respectSilentMode = false)
+            speak("Olá, Alfredo. Aqui é o Atlas, pronto para organizar seu dia.", respectSilentMode = false)
         }
         return true
     }
@@ -151,7 +212,7 @@ class VoiceIOController(
             )
             tts.voice = savedVoice
             tts.setPitch(if (MaleVoiceSelector.isExplicitlyMale(candidate)) 0.96f else 0.86f)
-            tts.setSpeechRate(1.02f)
+            tts.setSpeechRate(1.03f)
             activeVoiceName = savedVoice.name
             return
         }
@@ -175,11 +236,11 @@ class VoiceIOController(
         if (matchedAndroidVoice != null) {
             tts.voice = matchedAndroidVoice
             tts.setPitch(0.96f)
-            tts.setSpeechRate(1.02f)
+            tts.setSpeechRate(1.03f)
             activeVoiceName = matchedAndroidVoice.name
         } else {
             tts.setPitch(0.84f)
-            tts.setSpeechRate(1.02f)
+            tts.setSpeechRate(1.03f)
             activeVoiceName = "pt-BR (timbre grave)"
         }
     }
@@ -191,16 +252,15 @@ class VoiceIOController(
             return true
         }
 
-        // Interrompe fala anterior e abre o microfone imediatamente (zero bloqueio).
+        autoListenUtteranceId = null
+        _isSpeaking.value = false
         textToSpeech?.stop()
 
         val recognizer = speechRecognizer ?: createBestRecognizer()
         if (recognizer == null) {
-            onStateChanged(
-                VoiceCaptureState.Error(
-                    "Reconhecimento de voz indisponível neste dispositivo."
-                )
-            )
+            val msg = "Reconhecimento de voz indisponível neste dispositivo."
+            AtlasLogger.error(LogCategory.VOICE, msg)
+            onStateChanged(VoiceCaptureState.Error(msg))
             return false
         }
 
@@ -208,21 +268,21 @@ class VoiceIOController(
         recognizer.setRecognitionListener(recognitionListener)
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "pt-BR")
             putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, true)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1700L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
         }
 
+        listenStartedAt = System.currentTimeMillis()
         isListeningNow = true
+        _rmsLevel.value = 0.15f
+        AtlasLogger.info(LogCategory.VOICE, "Microfone aberto para captura em pt-BR.")
         onStateChanged(VoiceCaptureState.Listening)
         recognizer.startListening(intent)
         return true
@@ -233,33 +293,46 @@ class VoiceIOController(
         speechRecognizer?.stopListening()
     }
 
-    fun cancelListening() {
-        isListeningNow = false
-        speechRecognizer?.cancel()
-        onStateChanged(VoiceCaptureState.Idle)
+    fun stopSpeakingAndListening() {
+        autoListenUtteranceId = null
+        _isSpeaking.value = false
+        _rmsLevel.value = 0f
+        textToSpeech?.stop()
+        if (isListeningNow) {
+            isListeningNow = false
+            speechRecognizer?.cancel()
+            onStateChanged(VoiceCaptureState.Idle)
+        }
     }
 
-    fun speak(text: String, respectSilentMode: Boolean = true) {
+    fun speak(
+        text: String,
+        respectSilentMode: Boolean = true,
+        autoListenAfter: Boolean = false
+    ) {
         if (released || text.isBlank()) return
         if (respectSilentMode && audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
+            AtlasLogger.info(LogCategory.VOICE, "Aparelho em modo silencioso/vibrar — resposta falada suprimida.")
             return
         }
         if (!ttsReady) {
-            pendingSpeechText = text
+            pendingSpeech = text to autoListenAfter
             return
         }
-        textToSpeech?.speak(
-            text,
-            TextToSpeech.QUEUE_FLUSH,
-            null,
-            "atlas_tts_${System.currentTimeMillis()}"
-        )
+        val utteranceId = "atlas_tts_${System.currentTimeMillis()}"
+        autoListenUtteranceId = if (autoListenAfter && autoFollowUpEnabled) utteranceId else null
+        AtlasLogger.info(LogCategory.VOICE, "Falando (autoFollowUp=${autoListenUtteranceId != null}): \"$text\"")
+        textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
     }
 
     fun release() {
         released = true
         isListeningNow = false
-        pendingSpeechText = null
+        autoListenUtteranceId = null
+        _isSpeaking.value = false
+        _rmsLevel.value = 0f
+        pendingSpeech = null
+        mainHandler.removeCallbacksAndMessages(null)
         speechRecognizer?.cancel()
         speechRecognizer?.destroy()
         speechRecognizer = null
@@ -288,35 +361,44 @@ class VoiceIOController(
 
         override fun onBeginningOfSpeech() = Unit
 
-        override fun onRmsChanged(rmsdB: Float) = Unit
+        override fun onRmsChanged(rmsdB: Float) {
+            if (!isListeningNow) return
+            val normalized = ((rmsdB + 2f) / 12f).coerceIn(0.08f, 1.0f)
+            _rmsLevel.value = normalized
+        }
 
         override fun onBufferReceived(buffer: ByteArray?) = Unit
 
-        override fun onEndOfSpeech() = Unit
+        override fun onEndOfSpeech() {
+            _rmsLevel.value = 0.1f
+        }
 
         override fun onError(error: Int) {
             isListeningNow = false
-            // Recria o recognizer na próxima tentativa caso tenha entrado em estado de erro.
+            _rmsLevel.value = 0f
             speechRecognizer?.destroy()
             speechRecognizer = null
+            val msg = VoiceResponseFormatter.mapSpeechError(error)
+            AtlasLogger.warn(LogCategory.VOICE, "STT encerrado com código $error: $msg")
             if (!released) {
-                onStateChanged(VoiceCaptureState.Error(VoiceResponseFormatter.mapSpeechError(error)))
+                onStateChanged(VoiceCaptureState.Error(msg))
             }
         }
 
         override fun onResults(results: Bundle?) {
             isListeningNow = false
+            _rmsLevel.value = 0f
             if (released) return
+            val elapsed = System.currentTimeMillis() - listenStartedAt
             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             val transcript = matches?.firstOrNull()?.trim().orEmpty()
             if (transcript.isNotEmpty()) {
+                AtlasLogger.info(LogCategory.VOICE, "Transcrito: \"$transcript\"", elapsed)
                 onStateChanged(VoiceCaptureState.Result(transcript))
             } else {
-                onStateChanged(
-                    VoiceCaptureState.Error(
-                        VoiceResponseFormatter.mapSpeechError(SpeechRecognizer.ERROR_NO_MATCH)
-                    )
-                )
+                val msg = VoiceResponseFormatter.mapSpeechError(SpeechRecognizer.ERROR_NO_MATCH)
+                AtlasLogger.warn(LogCategory.VOICE, msg, elapsed)
+                onStateChanged(VoiceCaptureState.Error(msg))
             }
         }
 
@@ -338,5 +420,6 @@ class VoiceIOController(
     companion object {
         private const val PREFS_NAME = "atlas_voice_prefs"
         private const val KEY_PREFERRED_VOICE = "preferred_voice_name"
+        private const val KEY_AUTO_FOLLOW_UP = "auto_follow_up_enabled"
     }
 }

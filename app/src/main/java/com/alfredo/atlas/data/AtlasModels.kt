@@ -110,3 +110,22 @@ data class RoutineWindowStats(
     val acceptanceRate: Double
         get() = if (totalSamples == 0) 1.0 else acceptedCount.toDouble() / totalSamples.toDouble()
 }
+
+enum class ChatRole(val dbValue: String) {
+    USER("user"),
+    ASSISTANT("assistant");
+
+    companion object {
+        fun fromDbValue(value: String?): ChatRole =
+            entries.firstOrNull { it.dbValue.equals(value?.trim(), ignoreCase = true) } ?: ASSISTANT
+    }
+}
+
+data class ChatMessage(
+    val id: Long = 0L,
+    val role: ChatRole,
+    val content: String,
+    val actionSummary: String? = null,
+    val relatedTaskId: Long? = null,
+    val timestamp: Long
+)

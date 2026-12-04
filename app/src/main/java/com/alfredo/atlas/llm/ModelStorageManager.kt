@@ -19,9 +19,17 @@ enum class QwenModelPreset(
     val expectedBytes: Long,
     val minFreeSpaceBytes: Long
 ) {
+    QWEN3_4B(
+        id = "qwen3_4b",
+        displayName = "Qwen 3 4B (Mais inteligente • ~2,33 GB)",
+        fileName = "Qwen3-4B-Q4_K_M.gguf",
+        downloadUrl = "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
+        expectedBytes = 2_497_280_256L,
+        minFreeSpaceBytes = 2_750_000_000L
+    ),
     QWEN_3B(
         id = "qwen_3b",
-        displayName = "Qwen 2.5 3B (Recomendado • ~1,96 GB)",
+        displayName = "Qwen 2.5 3B (Equilibrado • ~1,96 GB)",
         fileName = "qwen2.5-3b-instruct-q4_k_m.gguf",
         downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
         expectedBytes = 2_104_932_768L,
@@ -29,7 +37,7 @@ enum class QwenModelPreset(
     ),
     QWEN_1_5B(
         id = "qwen_1_5b",
-        displayName = "Qwen 2.5 1.5B (Mais leve • ~1,04 GB)",
+        displayName = "Qwen 2.5 1.5B (Mais rápido • ~1,04 GB)",
         fileName = "qwen2.5-1.5b-instruct-q4_k_m.gguf",
         downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
         expectedBytes = 1_117_320_736L,
@@ -38,7 +46,7 @@ enum class QwenModelPreset(
 
     companion object {
         fun fromId(id: String?): QwenModelPreset =
-            entries.firstOrNull { it.id == id } ?: QWEN_3B
+            entries.firstOrNull { it.id == id } ?: QWEN3_4B
     }
 }
 

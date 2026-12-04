@@ -134,6 +134,43 @@ class TaskRepository(private val dbHelper: AtlasDbHelper) {
         )
     }
 
+    fun updateScheduleAndContext(
+        taskId: Long,
+        title: String? = null,
+        contextTag: ContextTag? = null,
+        urgency: Int? = null,
+        status: TaskStatus,
+        snoozedUntil: Long?,
+        nudgeText: String? = null
+    ): Int {
+        val values = ContentValues().apply {
+            if (!title.isNullOrBlank()) {
+                put(TasksTable.COL_TITLE, Task.sanitizeTitle(title))
+            }
+            if (contextTag != null) {
+                put(TasksTable.COL_CONTEXT_TAG, contextTag.dbValue)
+            }
+            if (urgency != null) {
+                put(TasksTable.COL_URGENCY, Task.clampUrgency(urgency))
+            }
+            put(TasksTable.COL_STATUS, status.dbValue)
+            if (snoozedUntil != null) {
+                put(TasksTable.COL_SNOOZED_UNTIL, snoozedUntil)
+            } else {
+                putNull(TasksTable.COL_SNOOZED_UNTIL)
+            }
+            if (!nudgeText.isNullOrBlank()) {
+                put(TasksTable.COL_NUDGE_TEXT, nudgeText)
+            }
+        }
+        return dbHelper.writableDatabase.update(
+            TasksTable.TABLE_NAME,
+            values,
+            "${TasksTable.COL_ID} = ?",
+            arrayOf(taskId.toString())
+        )
+    }
+
     fun getFutureScheduledTasks(nowMillis: Long): List<Task> {
         val result = mutableListOf<Task>()
         dbHelper.readableDatabase.query(

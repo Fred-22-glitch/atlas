@@ -6,8 +6,15 @@ import android.content.Context
 import android.content.Intent
 import com.alfredo.atlas.data.AtlasDbHelper
 import com.alfredo.atlas.data.TaskRepository
+import com.alfredo.atlas.diagnostics.AtlasLogger
+import com.alfredo.atlas.diagnostics.LogCategory
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 object AtlasReminderScheduler {
+
+    private val TIME_FMT = DateTimeFormatter.ofPattern("dd/MM HH:mm")
 
     fun schedule(context: Context, taskId: Long, triggerAtMillis: Long) {
         if (taskId <= 0L || triggerAtMillis <= System.currentTimeMillis()) return
@@ -20,6 +27,10 @@ object AtlasReminderScheduler {
             triggerAtMillis,
             pendingIntent
         )
+        val formatted = Instant.ofEpochMilli(triggerAtMillis)
+            .atZone(ZoneId.systemDefault())
+            .format(TIME_FMT)
+        AtlasLogger.info(LogCategory.ALARM, "Alarme RTC_WAKEUP agendado (task=$taskId) para $formatted")
     }
 
     fun cancel(context: Context, taskId: Long) {
@@ -27,6 +38,7 @@ object AtlasReminderScheduler {
         val appContext = context.applicationContext
         val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         alarmManager.cancel(buildPendingIntent(appContext, taskId))
+        AtlasLogger.info(LogCategory.ALARM, "Alarme cancelado (task=$taskId)")
     }
 
     fun rescheduleAllFutureTasks(context: Context) {

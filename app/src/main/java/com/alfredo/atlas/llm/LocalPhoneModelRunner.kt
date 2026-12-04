@@ -70,6 +70,21 @@ class LocalPhoneModelRunner(
         )
     }
 
+    suspend fun inferAssistantReply(
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int = 320,
+        temperature: Float = 0.35f
+    ): String? = withContext(inferenceDispatcher) {
+        runInference(
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            grammar = null,
+            maxTokens = maxTokens,
+            temperature = temperature
+        )
+    }
+
     suspend fun unloadNow() {
         mutex.withLock {
             idleUnloadJob?.cancel()
@@ -166,8 +181,8 @@ class LocalPhoneModelRunner(
     }
 
     companion object {
-        const val DEFAULT_IDLE_UNLOAD_MS = 120_000L
-        const val DEFAULT_CONTEXT_SIZE = 1024
+        const val DEFAULT_IDLE_UNLOAD_MS = 300_000L
+        const val DEFAULT_CONTEXT_SIZE = 2048
 
         private fun defaultThreadCount(): Int {
             val cores = Runtime.getRuntime().availableProcessors()

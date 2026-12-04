@@ -2,7 +2,7 @@ package com.alfredo.atlas.data
 
 object AtlasDbContract {
     const val DATABASE_NAME = "atlas.db"
-    const val DATABASE_VERSION = 1
+    const val DATABASE_VERSION = 2
 
     object TasksTable {
         const val TABLE_NAME = "tasks"
@@ -28,5 +28,15 @@ object AtlasDbContract {
         const val COL_IS_HOME_WIFI = "is_home_wifi"
         const val COL_EVENT_TYPE = "event_type"
         const val COL_TASK_ID = "task_id"
+    }
+
+    object ChatMessagesTable {
+        const val TABLE_NAME = "chat_messages"
+        const val COL_ID = "id"
+        const val COL_ROLE = "role"
+        const val COL_CONTENT = "content"
+        const val COL_ACTION_SUMMARY = "action_summary"
+        const val COL_RELATED_TASK_ID = "related_task_id"
+        const val COL_TIMESTAMP = "timestamp"
     }
 }

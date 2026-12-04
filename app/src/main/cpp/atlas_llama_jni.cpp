@@ -72,7 +72,14 @@ std::string format_chat_prompt(
     }
 
     if (res > 0) {
-        return std::string(formatted.data(), static_cast<size_t>(res));
+        std::string out(formatted.data(), static_cast<size_t>(res));
+        // Prefill vazio de <think> para desativar raciocínio lento no Qwen3 quando /no_think está presente.
+        if (user_prompt.find("/no_think") != std::string::npos &&
+            out.find("<|im_start|>assistant") != std::string::npos &&
+            out.find("<think>") == std::string::npos) {
+            out += "<think>\n\n</think>\n\n";
+        }
+        return out;
     }
 
     // Fallback ChatML direto (padrão da família Qwen)
@@ -81,6 +88,9 @@ std::string format_chat_prompt(
         fallback += "<|im_start|>system\n" + system_prompt + "<|im_end|>\n";
     }
     fallback += "<|im_start|>user\n" + user_prompt + "<|im_end|>\n<|im_start|>assistant\n";
+    if (user_prompt.find("/no_think") != std::string::npos) {
+        fallback += "<think>\n\n</think>\n\n";
+    }
     return fallback;
 }
 
@@ -233,7 +243,7 @@ Java_com_alfredo_atlas_llm_LlamaNativeBridge_nativeComplete(
         llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
     }
 
-    const int32_t safe_max_tokens = std::clamp(static_cast<int32_t>(maxTokens), 16, 256);
+    const int32_t safe_max_tokens = std::clamp(static_cast<int32_t>(maxTokens), 16, 768);
     std::string output;
     output.reserve(512);
 

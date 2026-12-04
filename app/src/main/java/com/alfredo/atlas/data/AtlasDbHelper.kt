@@ -3,6 +3,7 @@ package com.alfredo.atlas.data
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.alfredo.atlas.data.AtlasDbContract.ChatMessagesTable
 import com.alfredo.atlas.data.AtlasDbContract.RoutineSignalsTable
 import com.alfredo.atlas.data.AtlasDbContract.TasksTable
 
@@ -54,6 +55,8 @@ class AtlasDbHelper(context: Context) : SQLiteOpenHelper(
             """.trimIndent()
         )
 
+        createChatMessagesTable(db)
+
         db.execSQL(
             """
             CREATE INDEX idx_tasks_status_snoozed
@@ -81,6 +84,29 @@ class AtlasDbHelper(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Migrações incrementais futuras serão adicionadas aqui sem perda de dados.
+        if (oldVersion < 2) {
+            createChatMessagesTable(db)
+        }
+    }
+
+    private fun createChatMessagesTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS ${ChatMessagesTable.TABLE_NAME} (
+                ${ChatMessagesTable.COL_ID} INTEGER PRIMARY KEY AUTOINCREMENT,
+                ${ChatMessagesTable.COL_ROLE} TEXT NOT NULL,
+                ${ChatMessagesTable.COL_CONTENT} TEXT NOT NULL,
+                ${ChatMessagesTable.COL_ACTION_SUMMARY} TEXT,
+                ${ChatMessagesTable.COL_RELATED_TASK_ID} INTEGER,
+                ${ChatMessagesTable.COL_TIMESTAMP} INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE INDEX IF NOT EXISTS idx_chat_messages_timestamp
+            ON ${ChatMessagesTable.TABLE_NAME} (${ChatMessagesTable.COL_TIMESTAMP})
+            """.trimIndent()
+        )
     }
 }

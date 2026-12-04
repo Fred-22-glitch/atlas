@@ -122,16 +122,17 @@
 
 ## 8. Status Atual do Projeto
 
-- **Fase Atual:** Reformulação completa **Atlas `v1.0.0`** (`versionCode = 10`) concluída, validada e publicada no GitHub Releases (`Fred-22-glitch/atlas`).
-- **Concluído:**
-  - **Arquitetura de Velocidade + IA em Segundo Plano:** A captura de voz abre imediatamente (zero bloqueio no LLM), processa comandos em `< 50 ms` via `core/AtlasCommandProcessor` (anotar, consultar pendências, concluir, adiar, interromper), responde na hora em voz masculina `pt-BR` e dispara o enriquecimento assíncrono pelo Qwen local em segundo plano (até 3 min no máximo) dentro do `AtlasForegroundService`, atualizando título/contexto/urgência/cutucada no SQLite com lazy load e descarregamento após 2 min de ociosidade.
-  - **Motor Híbrido Real (Alarme Exato + Janela Inteligente):**
-    - `llm/PortugueseTimeParser`: horários por extenso e dígitos em `pt-BR`, AM/PM exato (`"três e trinta e nove da tarde"` → `15:39`), horário futuro mais próximo quando sem período, e modo oportunista sem alarme para lembretes abertos (*"ir na academia hoje"*).
-    - `service/AtlasReminderScheduler` + `service/ScheduledReminderReceiver`: agendamento real via `AlarmManager.setAndAllowWhileIdle` (sobrevive a Doze e reinicialização via `BootCompletedReceiver`).
-    - Avaliação oportunista no desbloqueio de tela, transições de Wi-Fi de casa (`HomeNetworkDetector` sem GPS) e checagem periódica leve a cada 20 min quando a tela estiver interativa.
-  - **Voz Masculina & Seletor Real (`voice`):** `MaleVoiceSelector` + `VoiceIOController` com seleção persistente de voz masculina `pt-BR` offline, listagem com teste ao vivo em Ajustes e atalho para baixar pacotes de voz do Android.
-  - **Download Resiliente da IA em Segundo Plano:** `AtlasForegroundService` + `ModelDownloadStateHolder` com notificação de progresso e botão cancelar (não morre ao minimizar/bloquear), oferecendo **Qwen 2.5 3B (`Q4_K_M`, ~1,96 GB)**, **Qwen 2.5 1.5B (`Q4_K_M`, ~1,04 GB)** ou importação `.gguf` local em `filesDir/models/`.
-  - **Nova Interface Limpa + Tela de Ajustes:** `MainActivity` redesenhada com safe insets, onboarding em 1 toque (*Ativar agora*), orbe central de voz (`148dp`), balão de resposta do Atlas, botão **Instalar IA** com progresso em tempo real e fila viva de pendências; controles técnicos movidos para `SettingsActivity`.
-  - **Updater GitHub Sem Limite de API:** `GitHubAppUpdater` + `GitHubReleaseParser` usando redirect web `github.com/{repo}/releases/latest` → `expanded_assets/{tag}` (evita erro HTTP 403/CGNAT da `api.github.com`), mantendo a API JSON apenas como fallback.
-  - **Validação Final (`v1.0.0`, sem emulador):** **50/50 testes unitários JUnit aprovados** em 11 suítes (`AtlasCommandProcessorTest` 5/5, `AtlasModelsTest` 3/3, `DeterministicTaskParserTest` 9/9, `GitHubReleaseParserTest` 5/5, `LlmTriageJsonParserTest` 5/5, `LocalPhoneModelRunnerTest` 2/2, `MaleVoiceSelectorTest` 2/2, `NetworkSignatureMatcherTest` 4/4, `NudgeDecisionEngineTest` 7/7, `PortugueseTimeParserTest` 4/4, `VoiceResponseFormatterTest` 4/4) e APK `arm64-v8a` gerado (`app/build/outputs/apk/debug/app-debug.apk`, 10,34 MB).
-- **Próximo Passo:** Instalar a **`v1.0.0`** no POCO F7 pelo link direto da Release no GitHub (ou `app/atlas-v1.0.0.zip`). A partir da `v1.0.0`, o botão **Verificar atualização** em **Ajustes** não depende mais do limite de API do GitHub.
+- **Fase Atual:** Repaginada total **Atlas `v2.0.0`** (`versionCode = 20`) concluída, validada e publicada no GitHub Releases (`Fred-22-glitch/atlas`).
+- **Concluído no Atlas 2.0 (Assistente Conversacional Real):**
+  - **UI/UX Moderna em Jetpack Compose + Material 3 (AMOLED 120Hz):**
+    - Reescrita integral da interface em 3 abas principais (`ui/screens/ConversationScreen.kt`, `AgendaScreen.kt`, `SystemAndLogsScreen.kt`) com orbe animado em tempo real pelas ondas do microfone (`ui/components/AtlasVoiceOrb.kt`), bolhas de conversa com badges de ações realizadas na agenda, chips inteligentes de resposta rápida e seletor nativo de horário em 1 toque.
+  - **Cérebro Conversacional Multi-Turno (`ai/AtlasConversationEngine.kt`, `ai/AtlasAssistantProtocol.kt`, `ai/RemoteAiClient.kt`):**
+    - Mantém histórico persistente da conversa no SQLite v2 (`chat_messages` / `ChatRepository`) e rastreia a tarefa `[EM FOCO NA CONVERSA]`.
+    - Conversa naturalmente, sugere horários proativamente quando uma tarefa entra sem hora, negocia/ajusta horários nos turnos seguintes sem duplicar itens (*"Coloca às 19h30"*, *"Deixa para quando chegar em casa"*), avisa conflitos próximos na agenda e ignora agradecimentos/confirmações curtas sem criar lembretes falsos.
+    - Suporta **Qwen 3 4B (`Q4_K_M`, ~2,33 GB)**, **Qwen 2.5 3B** e **Qwen 2.5 1.5B** 100% offline via `libatlas_llama.so` (com prefill `/no_think` para resposta rápida e modelo aquecido por 5 min durante o diálogo), além de conexão opcional com **Ollama LAN (`192.168.2.112`)** ou **Gemini API** e motor de diálogo contextual imediato (`< 10 ms`) quando nenhum `.gguf` está instalado.
+  - **Escuta Automática Pós-Pergunta (`voice/VoiceIOController.kt`):**
+    - Quando o Atlas termina uma resposta fazendo uma pergunta (`?`), o `UtteranceProgressListener` reabre o microfone automaticamente para conversa contínua sem tocar na tela (configurável em Sistema).
+  - **Observabilidade Completa (`diagnostics/AtlasLogger.kt`, `diagnostics/AtlasSelfTester.kt`):**
+    - Logger estruturado persistente em `filesDir/logs/atlas.log` com console em tempo real no app, filtros por categoria (`VOICE`, `AI`, `AGENDA`, `ALARM`, `WIFI`, `TEST`, `UPDATER`), cópia em 1 toque e bateria de **8 autotestes reais no dispositivo** com medição em milissegundos.
+  - **Validação Final (`v2.0.0`, sem emulador):** **53/53 testes unitários JUnit aprovados** em 12 suítes e APK `arm64-v8a` gerado (`app/build/outputs/apk/debug/app-debug.apk`).
+- **Próximo Passo:** Atualizar para a **`v2.0.0`** no POCO F7 (via **Verificar atualização** se já estiver na `v1.0.0`, ou pelo link direto da Release `v2.0.0` no GitHub).
